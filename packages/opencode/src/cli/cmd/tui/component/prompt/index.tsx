@@ -36,7 +36,7 @@ import { useKV } from "../../context/kv"
 import { useTextareaKeybindings } from "../textarea-keybindings"
 import { DialogSkill } from "../dialog-skill"
 import { useVimEnabled } from "../vim"
-import { createVimState } from "../vim/vim-state"
+import { createVimState, type VimMode } from "../vim/vim-state"
 import { createVimHandler } from "../vim/vim-handler"
 import { vimScroll } from "../vim/vim-scroll"
 import { useVimIndicator } from "../vim/vim-indicator"
@@ -75,6 +75,7 @@ function randomIndex(count: number) {
   if (count <= 0) return 0
   return Math.floor(Math.random() * count)
 }
+let lastVimMode: VimMode = "insert"
 
 export function Prompt(props: PromptProps) {
   let input: TextareaRenderable
@@ -191,6 +192,10 @@ export function Prompt(props: PromptProps) {
   })
   const vimState = createVimState({
     enabled: vimEnabled,
+    initial: () => lastVimMode,
+  })
+  onCleanup(() => {
+    if (vimEnabled()) lastVimMode = vimState.mode()
   })
   const vimIndicator = useVimIndicator({
     enabled: vimEnabled,
