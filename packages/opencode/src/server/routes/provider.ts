@@ -44,6 +44,17 @@ export const ProviderRoutes = lazy(() =>
         const enabled = config.enabled_providers ? new Set(config.enabled_providers) : undefined
 
         const allProviders = await ModelsDev.get()
+
+        // Include LiteLLM so it is available for interactive configuration
+        if (!allProviders["litellm"]) {
+          allProviders["litellm"] = {
+            id: "litellm",
+            name: "LiteLLM",
+            env: ["LITELLM_API_KEY"],
+            models: {},
+          } as (typeof allProviders)["string"]
+        }
+
         const filteredProviders: Record<string, (typeof allProviders)[string]> = {}
         for (const [key, value] of Object.entries(allProviders)) {
           if ((enabled ? enabled.has(key) : true) && !disabled.has(key)) {
@@ -58,7 +69,7 @@ export const ProviderRoutes = lazy(() =>
         )
         return c.json({
           all: Object.values(providers),
-          default: mapValues(providers, (item) => Provider.sort(Object.values(item.models))[0].id),
+          default: mapValues(providers, (item) => Provider.sort(Object.values(item.models))[0]?.id),
           connected: Object.keys(connected),
         })
       },
