@@ -9,20 +9,26 @@ import PROMPT_GEMINI from "./prompt/gemini.txt"
 
 import PROMPT_CODEX from "./prompt/codex.txt"
 import PROMPT_TRINITY from "./prompt/trinity.txt"
+import PROMPT_MATH_FORMATTING_RULES from "./prompt/math_formatting_rules.txt"
 import type { Provider } from "@/provider/provider"
 import type { Agent } from "@/agent/agent"
 import { Permission } from "@/permission"
 import { Skill } from "@/skill"
 
+function inject(prompt: string): string {
+  const rules = PROMPT_MATH_FORMATTING_RULES.trim()
+  return prompt.replace("{MATH_FORMATTING_RULES}", () => rules)
+}
+
 export namespace SystemPrompt {
   export function provider(model: Provider.Model) {
     if (model.api.id.includes("gpt-4") || model.api.id.includes("o1") || model.api.id.includes("o3"))
-      return [PROMPT_BEAST]
-    if (model.api.id.includes("gpt")) return [PROMPT_CODEX]
-    if (model.api.id.includes("gemini-")) return [PROMPT_GEMINI]
-    if (model.api.id.includes("claude")) return [PROMPT_ANTHROPIC]
-    if (model.api.id.toLowerCase().includes("trinity")) return [PROMPT_TRINITY]
-    return [PROMPT_DEFAULT]
+      return [inject(PROMPT_BEAST)]
+    if (model.api.id.includes("gpt")) return [inject(PROMPT_CODEX)]
+    if (model.api.id.includes("gemini-")) return [inject(PROMPT_GEMINI)]
+    if (model.api.id.includes("claude")) return [inject(PROMPT_ANTHROPIC)]
+    if (model.api.id.toLowerCase().includes("trinity")) return [inject(PROMPT_TRINITY)]
+    return [inject(PROMPT_DEFAULT)]
   }
 
   export async function environment(model: Provider.Model) {
