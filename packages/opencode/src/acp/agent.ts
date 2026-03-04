@@ -517,7 +517,7 @@ export namespace ACP {
           if (!part) return
 
           if (part.type === "text" && props.field === "text" && part.ignored !== true) {
-            this.textSnapshots.set(part.id, part.text)
+            this.textSnapshots.set(part.id, (this.textSnapshots.get(part.id) ?? "") + props.delta)
             await this.connection
               .sessionUpdate({
                 sessionId,
@@ -536,7 +536,7 @@ export namespace ACP {
           }
 
           if (part.type === "reasoning" && props.field === "text") {
-            this.textSnapshots.set(part.id, part.text)
+            this.textSnapshots.set(part.id, (this.textSnapshots.get(part.id) ?? "") + props.delta)
             await this.connection
               .sessionUpdate({
                 sessionId,
