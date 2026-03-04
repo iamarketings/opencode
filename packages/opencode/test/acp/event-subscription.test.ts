@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import { ACP } from "../../src/acp/agent"
+import { ACP } from "@/acp/agent.ts"
 import type { AgentSideConnection } from "@agentclientprotocol/sdk"
 import type { Event, EventMessagePartUpdated, ToolStatePending, ToolStateRunning } from "@opencode-ai/sdk/v2"
-import { Instance } from "../../src/project/instance"
+import { Instance } from "@/project/instance.ts"
 import { tmpdir } from "../fixture/fixture"
 
 type SessionUpdateParams = Parameters<AgentSideConnection["sessionUpdate"]>[0]
@@ -136,7 +136,6 @@ function createFakeAgent() {
       if (update?.sessionUpdate === "agent_message_chunk") {
         const content = update.content
         if (content?.type !== "text") return
-        if (typeof content.text !== "string") return
         chunks.set(params.sessionId, (chunks.get(params.sessionId) ?? "") + content.text)
       }
     },
@@ -345,7 +344,6 @@ describe("acp.agent event subscription", () => {
     })
   })
 
-
   test("emits text chunks from message.part.updated when delta events are absent", async () => {
     await using tmp = await tmpdir()
     await Instance.provide({
@@ -391,6 +389,72 @@ describe("acp.agent event subscription", () => {
         await new Promise((r) => setTimeout(r, 20))
 
         expect(chunks.get(sessionId)).toBe("hello world")
+        stop()
+      },
+    })
+  })
+
+  test("emits reasoning chunks from message.part.updated when delta events are absent", async () => {
+    await using tmp = await tmpdir()
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const thoughtChunks = new Map<string, string>()
+        const { agent, controller, sessionUpdates, stop } = createFakeAgent()
+        const cwd = "/tmp/opencode-acp-test"
+
+        // Track thought chunks
+        const originalSessionUpdate = sessionUpdates.push.bind(sessionUpdates)
+        const connection = (agent as any).connection
+        connection.sessionUpdate = async (params: SessionUpdateParams) => {
+          if (params.update?.sessionUpdate === "agent_thought_chunk") {
+            const content = params.update.content
+            if (content?.type === "text") {
+              thoughtChunks.set(params.sessionId, (thoughtChunks.get(params.sessionId) ?? "") + content.text)
+            }
+          }
+          return originalSessionUpdate(params)
+        }
+
+        const sessionId = await agent.newSession({ cwd, mcpServers: [] } as any).then((x) => x.sessionId)
+
+        controller.push({
+          directory: cwd,
+          payload: {
+            type: "message.part.updated",
+            properties: {
+              part: {
+                id: "reasoning_1",
+                sessionID: sessionId,
+                messageID: "msg_1",
+                type: "reasoning",
+                text: "thinking...",
+                time: { start: Date.now() },
+              },
+            },
+          },
+        } as any)
+
+        controller.push({
+          directory: cwd,
+          payload: {
+            type: "message.part.updated",
+            properties: {
+              part: {
+                id: "reasoning_1",
+                sessionID: sessionId,
+                messageID: "msg_1",
+                type: "reasoning",
+                text: "thinking... deeply",
+                time: { start: Date.now() },
+              },
+            },
+          },
+        } as any)
+
+        await new Promise((r) => setTimeout(r, 20))
+
+        expect(thoughtChunks.get(sessionId)).toBe("thinking... deeply")
         stop()
       },
     })
@@ -455,6 +519,99 @@ describe("acp.agent event subscription", () => {
         await new Promise((r) => setTimeout(r, 20))
 
         expect(chunks.get(sessionId)).toBe("hello world")
+        stop()
+      },
+    })
+  })
+
+  test("does not duplicate reasoning chunks when delta is followed by updated", async () => {
+    await using tmp = await tmpdir()
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const thoughtChunks = new Map<string, string>()
+        const { agent, controller, stop, sdk } = createFakeAgent()
+        const cwd = "/tmp/opencode-acp-test"
+
+        // Override message fetch to return reasoning part
+        sdk.session.message = async (params?: any) => ({
+          data: {
+            info: { role: "assistant" },
+            parts: [
+              {
+                id: params?.messageID ? `${params.messageID}_part` : "part_1",
+                type: "reasoning",
+                text: "",
+                time: { start: Date.now() },
+              },
+            ],
+          },
+        })
+
+        // Track thought chunks
+        const connection = (agent as any).connection
+        connection.sessionUpdate = async (params: SessionUpdateParams) => {
+          if (params.update?.sessionUpdate === "agent_thought_chunk") {
+            const content = params.update.content
+            if (content?.type === "text") {
+              thoughtChunks.set(params.sessionId, (thoughtChunks.get(params.sessionId) ?? "") + content.text)
+            }
+          }
+        }
+
+        const sessionId = await agent.newSession({ cwd, mcpServers: [] } as any).then((x) => x.sessionId)
+
+        controller.push({
+          directory: cwd,
+          payload: {
+            type: "message.part.delta",
+            properties: {
+              sessionID: sessionId,
+              messageID: "msg_1",
+              partID: "msg_1_part",
+              field: "text",
+              delta: "thinking",
+            },
+          },
+        } as any)
+
+        controller.push({
+          directory: cwd,
+          payload: {
+            type: "message.part.updated",
+            properties: {
+              part: {
+                id: "msg_1_part",
+                sessionID: sessionId,
+                messageID: "msg_1",
+                type: "reasoning",
+                text: "thinking",
+                time: { start: Date.now() },
+              },
+            },
+          },
+        } as any)
+
+        controller.push({
+          directory: cwd,
+          payload: {
+            type: "message.part.updated",
+            properties: {
+              part: {
+                id: "msg_1_part",
+                sessionID: sessionId,
+                messageID: "msg_1",
+                type: "reasoning",
+                text: "thinking deeply",
+                time: { start: Date.now() },
+              },
+            },
+          },
+        } as any)
+
+        await new Promise((r) => setTimeout(r, 20))
+
+        expect(thoughtChunks.get(sessionId)).toBe("thinking deeply")
         stop()
       },
     })
