@@ -45,6 +45,9 @@
             opencode-desktop = final.callPackage ./nix/desktop.nix {
               inherit opencode;
             };
+            opencode-electron = final.callPackage ./nix/desktop-electron.nix {
+              inherit opencode;
+            };
           };
       };
 
@@ -61,6 +64,9 @@
             inherit node_modules;
           };
           opencode-desktop = pkgs.callPackage ./nix/desktop.nix {
+            inherit opencode;
+          };
+          opencode-electron = pkgs.callPackage ./nix/desktop-electron.nix {
             inherit opencode;
           };
           # Updater derivation with fakeHash - build fails and reveals correct hash
