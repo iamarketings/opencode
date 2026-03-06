@@ -101,6 +101,24 @@ export namespace Clipboard {
     }
   }
 
+  export async function readPrimary(): Promise<string | undefined> {
+    const os = platform()
+    if (os === "linux") {
+      if (process.env["WAYLAND_DISPLAY"] && Bun.which("wl-paste")) {
+        const text = await $`wl-paste --primary --no-newline`.nothrow().text()
+        if (text) return text
+      }
+      if (Bun.which("xclip")) {
+        const text = await $`xclip -selection primary -o`.nothrow().text()
+        if (text) return text
+      }
+      if (Bun.which("xsel")) {
+        const text = await $`xsel --primary --output`.nothrow().text()
+        if (text) return text
+      }
+    }
+  }
+
   const getCopyMethod = lazy(() => {
     const os = platform()
 
