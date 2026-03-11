@@ -17,6 +17,7 @@ import { Shell } from "@/shell/shell"
 import { BashArity } from "@/permission/arity"
 import { Truncate } from "./truncation"
 import { Plugin } from "@/plugin"
+import { FileTime } from "@/file/time"
 
 const MAX_METADATA_LENGTH = 30_000
 const DEFAULT_TIMEOUT = Flag.OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS || 2 * 60 * 1000
@@ -77,6 +78,11 @@ export const BashTool = Tool.define("bash", async () => {
     }),
     async execute(params, ctx) {
       const cwd = params.workdir || Instance.directory
+      const mtime = (file: string) =>
+        Bun.file(file)
+          .stat()
+          .then((x) => x.mtime.getTime())
+          .catch(() => undefined)
       if (params.timeout !== undefined && params.timeout < 0) {
         throw new Error(`Invalid timeout value: ${params.timeout}. Timeout must be a positive number.`)
       }
@@ -158,6 +164,13 @@ export const BashTool = Tool.define("bash", async () => {
           metadata: {},
         })
       }
+
+      const dirs = Array.from(directories)
+      const tracked = FileTime.tracked(ctx.sessionID).filter((file) => {
+        if (Instance.containsPath(file)) return true
+        return dirs.some((dir) => Filesystem.contains(dir, file))
+      })
+      const baseline = new Map(await Promise.all(tracked.map(async (file) => [file, await mtime(file)] as const)))
 
       const shellEnv = await Plugin.trigger(
         "shell.env",
@@ -255,6 +268,17 @@ export const BashTool = Tool.define("bash", async () => {
       if (resultMetadata.length > 0) {
         output += "\n\n<bash_metadata>\n" + resultMetadata.join("\n") + "\n</bash_metadata>"
       }
+
+      await Promise.all(
+        tracked.map(async (file) => {
+          const before = baseline.get(file)
+          if (before === undefined) return
+          const after = await mtime(file)
+          if (after === undefined) return
+          if (after === before) return
+          FileTime.read(ctx.sessionID, file)
+        }),
+      )
 
       return {
         title: params.description,
