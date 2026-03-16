@@ -49,27 +49,31 @@ export namespace ProviderTransform {
     model: Provider.Model,
     options: Record<string, unknown>,
   ): ModelMessage[] {
-    // Anthropic rejects messages with empty content - filter out empty string messages
-    // and remove empty text/reasoning parts from array content
-    if (model.api.npm === "@ai-sdk/anthropic" || model.api.npm === "@ai-sdk/amazon-bedrock") {
-      msgs = msgs
-        .map((msg) => {
-          if (typeof msg.content === "string") {
-            if (msg.content === "") return undefined
-            return msg
+    // Many providers (Anthropic, Bedrock, and proxies like openai-compatible
+    // forwarding to Bedrock) reject messages with empty text content blocks.
+    // Filter them out universally - empty text blocks are never useful.
+    msgs = msgs
+      .map((msg) => {
+        if (typeof msg.content === "string") {
+          if (!msg.content.trim()) return undefined
+          return msg
+        }
+        if (!Array.isArray(msg.content)) return msg
+        const filtered = msg.content.filter((part) => {
+          if (part.type === "text" || part.type === "reasoning") {
+            if (typeof part.text !== "string") return false
+            return part.text.trim().length > 0
           }
-          if (!Array.isArray(msg.content)) return msg
-          const filtered = msg.content.filter((part) => {
-            if (part.type === "text" || part.type === "reasoning") {
-              return part.text !== ""
-            }
-            return true
-          })
-          if (filtered.length === 0) return undefined
-          return { ...msg, content: filtered }
+          return true
         })
-        .filter((msg): msg is ModelMessage => msg !== undefined && msg.content !== "")
-    }
+        if (filtered.length === 0) return undefined
+        return { ...msg, content: filtered }
+      })
+      .filter((msg): msg is ModelMessage => {
+        if (!msg) return false
+        if (typeof msg.content !== "string") return true
+        return msg.content.trim().length > 0
+      })
 
     if (model.api.id.includes("claude")) {
       return msgs.map((msg) => {
