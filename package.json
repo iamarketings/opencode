@@ -87,6 +87,7 @@
     "@opencode-ai/plugin": "workspace:*",
     "@opencode-ai/script": "workspace:*",
     "@opencode-ai/sdk": "workspace:*",
+    "@tanstack/solid-query": "5.95.0",
     "typescript": "catalog:"
   },
   "repository": {

@@ -310,26 +310,37 @@ ${note}`,
           })
         } catch (err) {
           console.error("Optimize prompt error:", err)
-          
+
           if (APICallError.isInstance(err)) {
             const statusCode = err.statusCode || 500
-            const errorData = err.responseBody ? JSON.parse(err.responseBody) : {}
-            const errorMessage = errorData?.error?.message || err.message || "API call failed"
-            
-            if (statusCode === 429) {
-              return c.json({ 
-                error: "Rate limit exceeded. Please try again later.",
-                retryAfter: err.responseHeaders?.["retry-after"]
-              }, 429 as any)
+            let errorMessage = err.message || "API call failed"
+            if (err.responseBody) {
+              try {
+                const errorData = JSON.parse(err.responseBody)
+                errorMessage = errorData?.error?.message || errorMessage
+              } catch {}
             }
-            
+
+            if (statusCode === 429) {
+              return c.json(
+                {
+                  error: "Rate limit exceeded. Please try again later.",
+                  retryAfter: err.responseHeaders?.["retry-after"],
+                },
+                429 as any,
+              )
+            }
+
             const httpStatus = statusCode >= 400 && statusCode < 600 ? statusCode : 500
-            return c.json({ 
-              error: errorMessage,
-              statusCode 
-            }, httpStatus as any)
+            return c.json(
+              {
+                error: errorMessage,
+                statusCode,
+              },
+              httpStatus as any,
+            )
           }
-          
+
           const message = err instanceof Error ? err.message : "Failed to optimize prompt"
           return c.json({ error: message }, 500)
         }
