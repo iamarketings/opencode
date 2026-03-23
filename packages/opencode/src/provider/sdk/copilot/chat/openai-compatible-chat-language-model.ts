@@ -561,7 +561,7 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV2 {
 
                     // check if tool call is complete
                     // (some providers send the full tool call in one chunk):
-                    if (isParsableJson(toolCall.function.arguments)) {
+                    if (isSingleCleanJsonObject(toolCall.function.arguments)) {
                       controller.enqueue({
                         type: "tool-input-end",
                         id: toolCall.id,
@@ -603,7 +603,7 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV2 {
                 if (
                   toolCall.function?.name != null &&
                   toolCall.function?.arguments != null &&
-                  isParsableJson(toolCall.function.arguments)
+                  isSingleCleanJsonObject(toolCall.function.arguments)
                 ) {
                   controller.enqueue({
                     type: "tool-input-end",
@@ -644,12 +644,24 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV2 {
                 id: toolCall.id,
               })
 
-              controller.enqueue({
-                type: "tool-call",
-                toolCallId: toolCall.id ?? generateId(),
-                toolName: toolCall.function.name,
-                input: toolCall.function.arguments,
-              })
+              if (isSingleCleanJsonObject(toolCall.function.arguments)) {
+                controller.enqueue({
+                  type: "tool-call",
+                  toolCallId: toolCall.id ?? generateId(),
+                  toolName: toolCall.function.name,
+                  input: toolCall.function.arguments,
+                })
+              } else {
+                controller.enqueue({
+                  type: "tool-call",
+                  toolCallId: toolCall.id ?? generateId(),
+                  toolName: "invalid",
+                  input: JSON.stringify({
+                    tool: toolCall.function.name,
+                    error: `Invalid JSON: ${toolCall.function.arguments.slice(0, 100)}`,
+                  }),
+                })
+              }
             }
 
             const providerMetadata: SharedV2ProviderMetadata = {
@@ -778,3 +790,19 @@ const createOpenAICompatibleChatChunkSchema = <ERROR_SCHEMA extends z.core.$ZodT
     }),
     errorSchema,
   ])
+
+function isSingleCleanJsonObject(args: string): boolean {
+  if (!isParsableJson(args)) {
+    return false
+  }
+  try {
+    const parsed = JSON.parse(args)
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return false
+    }
+    const str = JSON.stringify(parsed)
+    return str === args
+  } catch {
+    return false
+  }
+}
