@@ -2,13 +2,17 @@ import { describe, expect, mock, test } from "bun:test"
 import { Project } from "../../src/project/project"
 import { Log } from "../../src/util/log"
 import { $ } from "bun"
+import fs from "fs/promises"
 import path from "path"
 import { tmpdir } from "../fixture/fixture"
 import { Filesystem } from "../../src/util/filesystem"
 import { GlobalBus } from "../../src/bus/global"
+import { StoredPath } from "../../src/path/path"
 import { ProjectID } from "../../src/project/schema"
 
 Log.init({ print: false })
+
+const trust = StoredPath.unsafe
 
 const gitModule = await import("../../src/util/git")
 const originalGit = gitModule.git
@@ -77,7 +81,7 @@ describe("Project.fromDirectory", () => {
     expect(project).toBeDefined()
     expect(project.id).toBe(ProjectID.global)
     expect(project.vcs).toBe("git")
-    expect(project.worktree).toBe(tmp.path)
+    expect(project.worktree).toBe(trust(tmp.path))
 
     const opencodeFile = path.join(tmp.path, ".git", "opencode")
     const fileExists = await Filesystem.exists(opencodeFile)
@@ -93,11 +97,25 @@ describe("Project.fromDirectory", () => {
     expect(project).toBeDefined()
     expect(project.id).not.toBe(ProjectID.global)
     expect(project.vcs).toBe("git")
-    expect(project.worktree).toBe(tmp.path)
+    expect(project.worktree).toBe(trust(tmp.path))
 
     const opencodeFile = path.join(tmp.path, ".git", "opencode")
     const fileExists = await Filesystem.exists(opencodeFile)
     expect(fileExists).toBe(true)
+  })
+
+  test("preserves chosen route when opening a repo through a symlink", async () => {
+    const p = await loadProject()
+    await using tmp = await tmpdir({ git: true })
+
+    const alias = path.join(path.dirname(tmp.path), path.basename(tmp.path) + "-alias")
+    await fs.symlink(tmp.path, alias, process.platform === "win32" ? "junction" : "dir")
+
+    const { project, sandbox } = await p.fromDirectory(alias)
+
+    expect(project.worktree).toBe(trust(alias))
+    expect(sandbox).toBe(trust(alias))
+    expect(project.worktree).not.toBe(trust(tmp.path))
   })
 
   test("keeps git vcs when rev-list exits non-zero with empty output", async () => {
@@ -109,7 +127,7 @@ describe("Project.fromDirectory", () => {
       const { project } = await p.fromDirectory(tmp.path)
       expect(project.vcs).toBe("git")
       expect(project.id).toBe(ProjectID.global)
-      expect(project.worktree).toBe(tmp.path)
+      expect(project.worktree).toBe(trust(tmp.path))
     })
   })
 
@@ -120,8 +138,8 @@ describe("Project.fromDirectory", () => {
     await withMode("top-fail", async () => {
       const { project, sandbox } = await p.fromDirectory(tmp.path)
       expect(project.vcs).toBe("git")
-      expect(project.worktree).toBe(tmp.path)
-      expect(sandbox).toBe(tmp.path)
+      expect(project.worktree).toBe(trust(tmp.path))
+      expect(sandbox).toBe(trust(tmp.path))
     })
   })
 
@@ -132,8 +150,8 @@ describe("Project.fromDirectory", () => {
     await withMode("common-dir-fail", async () => {
       const { project, sandbox } = await p.fromDirectory(tmp.path)
       expect(project.vcs).toBe("git")
-      expect(project.worktree).toBe(tmp.path)
-      expect(sandbox).toBe(tmp.path)
+      expect(project.worktree).toBe(trust(tmp.path))
+      expect(sandbox).toBe(trust(tmp.path))
     })
   })
 })
@@ -145,9 +163,9 @@ describe("Project.fromDirectory with worktrees", () => {
 
     const { project, sandbox } = await p.fromDirectory(tmp.path)
 
-    expect(project.worktree).toBe(tmp.path)
-    expect(sandbox).toBe(tmp.path)
-    expect(project.sandboxes).not.toContain(tmp.path)
+    expect(project.worktree).toBe(trust(tmp.path))
+    expect(sandbox).toBe(trust(tmp.path))
+    expect(project.sandboxes).not.toContain(trust(tmp.path))
   })
 
   test("should set worktree to root when called from a worktree", async () => {
@@ -160,10 +178,10 @@ describe("Project.fromDirectory with worktrees", () => {
 
       const { project, sandbox } = await p.fromDirectory(worktreePath)
 
-      expect(project.worktree).toBe(tmp.path)
-      expect(sandbox).toBe(worktreePath)
-      expect(project.sandboxes).toContain(worktreePath)
-      expect(project.sandboxes).not.toContain(tmp.path)
+      expect(project.worktree).toBe(trust(tmp.path))
+      expect(sandbox).toBe(trust(worktreePath))
+      expect(project.sandboxes).toContain(trust(worktreePath))
+      expect(project.sandboxes).not.toContain(trust(tmp.path))
     } finally {
       await $`git worktree remove ${worktreePath}`
         .cwd(tmp.path)
@@ -231,10 +249,10 @@ describe("Project.fromDirectory with worktrees", () => {
       await p.fromDirectory(worktree1)
       const { project } = await p.fromDirectory(worktree2)
 
-      expect(project.worktree).toBe(tmp.path)
-      expect(project.sandboxes).toContain(worktree1)
-      expect(project.sandboxes).toContain(worktree2)
-      expect(project.sandboxes).not.toContain(tmp.path)
+      expect(project.worktree).toBe(trust(tmp.path))
+      expect(project.sandboxes).toContain(trust(worktree1))
+      expect(project.sandboxes).toContain(trust(worktree2))
+      expect(project.sandboxes).not.toContain(trust(tmp.path))
     } finally {
       await $`git worktree remove ${worktree1}`
         .cwd(tmp.path)
@@ -279,6 +297,33 @@ describe("Project.discover", () => {
     const updated = Project.get(project.id)
     expect(updated).toBeDefined()
     expect(updated!.icon).toBeUndefined()
+  })
+})
+
+describe("Project sandboxes", () => {
+  test("dedupes equivalent sandbox path spellings", async () => {
+    if (process.platform !== "win32") return
+    await using tmp = await tmpdir({ git: true })
+    const { project } = await Project.fromDirectory(tmp.path)
+
+    const raw = tmp.path.replace(/^[A-Z]:/, (x) => x.toLowerCase())
+
+    await Project.addSandbox(project.id, tmp.path)
+    const updated = await Project.addSandbox(project.id, raw)
+
+    expect(updated.sandboxes).toEqual([trust(tmp.path)])
+  })
+
+  test("removes a sandbox across equivalent path spellings", async () => {
+    if (process.platform !== "win32") return
+    await using tmp = await tmpdir({ git: true })
+    const { project } = await Project.fromDirectory(tmp.path)
+
+    await Project.addSandbox(project.id, tmp.path)
+    const raw = tmp.path.replace(/^[A-Z]:/, (x) => x.toLowerCase())
+    const updated = await Project.removeSandbox(project.id, raw)
+
+    expect(updated.sandboxes).toEqual([])
   })
 })
 

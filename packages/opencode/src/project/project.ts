@@ -15,26 +15,35 @@ import { git } from "../util/git"
 import { Glob } from "../util/glob"
 import { which } from "../util/which"
 import { ProjectID } from "./schema"
+import { StoredPath } from "@/path/path"
 
 export namespace Project {
   const log = Log.create({ service: "project" })
 
-  function gitpath(cwd: string, name: string) {
-    if (!name) return cwd
+  function preserve(curr: StoredPath, next: string) {
+    const full = StoredPath.parse(next)
+    if (StoredPath.same(curr, full)) return curr
+    return full
+  }
+
+  function gitpath(cwd: string, name: string): StoredPath {
+    if (!name) return StoredPath.parse(cwd)
     // git output includes trailing newlines; keep path whitespace intact.
     name = name.replace(/[\r\n]+$/, "")
-    if (!name) return cwd
+    if (!name) return StoredPath.parse(cwd)
 
     name = Filesystem.windowsPath(name)
 
-    if (path.isAbsolute(name)) return path.normalize(name)
-    return path.resolve(cwd, name)
+    if (path.isAbsolute(name)) return StoredPath.parse(name)
+    return StoredPath.parse(path.resolve(cwd, name))
   }
+
+  const PathValue = z.string() as unknown as z.ZodType<StoredPath>
 
   export const Info = z
     .object({
       id: ProjectID.zod,
-      worktree: z.string(),
+      worktree: PathValue,
       vcs: z.literal("git").optional(),
       name: z.string().optional(),
       icon: z
@@ -54,7 +63,7 @@ export namespace Project {
         updated: z.number(),
         initialized: z.number().optional(),
       }),
-      sandboxes: z.array(z.string()),
+      sandboxes: z.array(PathValue),
     })
     .meta({
       ref: "Project",
@@ -74,7 +83,7 @@ export namespace Project {
         : undefined
     return {
       id: ProjectID.make(row.id),
-      worktree: row.worktree,
+      worktree: StoredPath.unsafe(row.worktree),
       vcs: row.vcs ? Info.shape.vcs.parse(row.vcs) : undefined,
       name: row.name ?? undefined,
       icon,
@@ -83,7 +92,7 @@ export namespace Project {
         updated: row.time_updated,
         initialized: row.time_initialized ?? undefined,
       },
-      sandboxes: row.sandboxes,
+      sandboxes: row.sandboxes.map(StoredPath.unsafe),
       commands: row.commands ?? undefined,
     }
   }
@@ -96,6 +105,7 @@ export namespace Project {
   }
 
   export async function fromDirectory(directory: string) {
+    directory = StoredPath.parse(directory)
     log.info("fromDirectory", { directory })
 
     const data = await iife(async () => {
@@ -103,7 +113,7 @@ export namespace Project {
       const dotgit = await matches.next().then((x) => x.value)
       await matches.return()
       if (dotgit) {
-        let sandbox = path.dirname(dotgit)
+        let sandbox = StoredPath.parse(path.dirname(dotgit))
 
         const gitBinary = which("git")
 
@@ -125,7 +135,7 @@ export namespace Project {
           .then(async (result) => {
             const common = gitpath(sandbox, await result.text())
             // Avoid going to parent of sandbox when git-common-dir is empty.
-            return common === sandbox ? sandbox : path.dirname(common)
+            return common === sandbox ? sandbox : preserve(sandbox, path.dirname(common))
           })
           .catch(() => undefined)
 
@@ -199,7 +209,7 @@ export namespace Project {
           }
         }
 
-        sandbox = top
+        sandbox = preserve(sandbox, top)
 
         return {
           id,
@@ -211,20 +221,20 @@ export namespace Project {
 
       return {
         id: ProjectID.global,
-        worktree: "/",
-        sandbox: "/",
+        worktree: StoredPath.unsafe("/"),
+        sandbox: StoredPath.unsafe("/"),
         vcs: Info.shape.vcs.parse(Flag.OPENCODE_FAKE_VCS),
       }
     })
 
     const row = Database.use((db) => db.select().from(ProjectTable).where(eq(ProjectTable.id, data.id)).get())
-    const existing = row
+    const existing: Info = row
       ? fromRow(row)
       : {
           id: data.id,
           worktree: data.worktree,
           vcs: data.vcs as Info["vcs"],
-          sandboxes: [] as string[],
+          sandboxes: [] as StoredPath[],
           time: {
             created: Date.now(),
             updated: Date.now(),
@@ -410,6 +420,7 @@ export namespace Project {
   export async function addSandbox(id: ProjectID, directory: string) {
     const row = Database.use((db) => db.select().from(ProjectTable).where(eq(ProjectTable.id, id)).get())
     if (!row) throw new Error(`Project not found: ${id}`)
+    directory = StoredPath.parse(directory)
     const sandboxes = [...row.sandboxes]
     if (!sandboxes.includes(directory)) sandboxes.push(directory)
     const result = Database.use((db) =>
@@ -434,6 +445,7 @@ export namespace Project {
   export async function removeSandbox(id: ProjectID, directory: string) {
     const row = Database.use((db) => db.select().from(ProjectTable).where(eq(ProjectTable.id, id)).get())
     if (!row) throw new Error(`Project not found: ${id}`)
+    directory = StoredPath.parse(directory)
     const sandboxes = row.sandboxes.filter((s) => s !== directory)
     const result = Database.use((db) =>
       db
