@@ -418,6 +418,9 @@ function generateSystem(colors: TerminalColors, mode: "dark" | "light"): ThemeJs
       syntaxType: ansiColors.cyan,
       syntaxOperator: ansiColors.cyan,
       syntaxPunctuation: fg,
+      syntaxTag: ansiColors.red,
+      syntaxAttribute: ansiColors.magenta,
+      syntaxTagDelimiter: ansiColors.cyan,
     },
   }
 }
@@ -949,19 +952,19 @@ function getSyntaxRules(theme: Theme) {
     {
       scope: ["tag"],
       style: {
-        foreground: theme.error,
+        foreground: theme.syntaxTag,
       },
     },
     {
       scope: ["tag.attribute"],
       style: {
-        foreground: theme.syntaxKeyword,
+        foreground: theme.syntaxAttribute,
       },
     },
     {
       scope: ["tag.delimiter"],
       style: {
-        foreground: theme.syntaxOperator,
+        foreground: theme.syntaxTagDelimiter,
       },
     },
     {
