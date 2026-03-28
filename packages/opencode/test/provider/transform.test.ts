@@ -1096,6 +1096,42 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
     expect(result[0].content[1]).toEqual({ type: "text", text: "Result" })
   })
 
+  test("preserves whitespace text separators in assistant reasoning messages", () => {
+    const adaptiveAnthropicModel = {
+      ...anthropicModel,
+      id: "anthropic/claude-sonnet-4-6",
+      api: {
+        ...anthropicModel.api,
+        id: "claude-sonnet-4-6-20260301",
+      },
+      capabilities: {
+        ...anthropicModel.capabilities,
+        reasoning: true,
+      },
+    }
+
+    const msgs = [
+      {
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "Thinking step 1" },
+          { type: "text", text: "   " },
+          { type: "reasoning", text: "Thinking step 2" },
+          { type: "text", text: "Result" },
+        ],
+      },
+    ] as any[]
+
+    const result = ProviderTransform.message(msgs, adaptiveAnthropicModel, {})
+
+    expect(result).toHaveLength(1)
+    expect(result[0].content).toHaveLength(4)
+    expect(result[0].content[0]).toEqual({ type: "reasoning", text: "Thinking step 1" })
+    expect(result[0].content[1]).toEqual({ type: "text", text: "   " })
+    expect(result[0].content[2]).toEqual({ type: "reasoning", text: "Thinking step 2" })
+    expect(result[0].content[3]).toEqual({ type: "text", text: "Result" })
+  })
+
   test("filters empty content for bedrock provider", () => {
     const bedrockModel = {
       ...anthropicModel,
@@ -1164,7 +1200,7 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
     expect(result).toHaveLength(1)
     expect(result[0].role).toBe("user")
     expect(result[0].content).toHaveLength(1)
-    expect(result[0].content[0].text).toBe("hello")
+    expect(result[0].content[0]).toMatchObject({ type: "text", text: "hello" })
   })
 })
 

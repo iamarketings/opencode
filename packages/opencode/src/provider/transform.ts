@@ -49,11 +49,25 @@ export namespace ProviderTransform {
     model: Provider.Model,
     options: Record<string, unknown>,
   ): ModelMessage[] {
+    const preserveAdaptiveAnthropicReasoning = ["sonnet-4-6", "sonnet-4.6", "opus-4-6", "opus-4.6"].some(
+      (variant) => model.id.includes(variant) || model.api.id.includes(variant),
+    )
+
     // Many providers (Anthropic, Bedrock, and proxies like openai-compatible
     // forwarding to Bedrock) reject messages with empty text content blocks.
     // Filter them out universally - empty text blocks are never useful.
     msgs = msgs
       .map((msg) => {
+        // Anthropic adaptive thinking signs assistant reasoning blocks positionally.
+        // Preserve these messages verbatim, including whitespace-only text separators.
+        const preserveAssistantReasoning =
+          preserveAdaptiveAnthropicReasoning &&
+          msg.role === "assistant" &&
+          Array.isArray(msg.content) &&
+          msg.content.some((part) => part.type === "reasoning")
+
+        if (preserveAssistantReasoning) return msg
+
         if (typeof msg.content === "string") {
           if (!msg.content.trim()) return undefined
           return msg
