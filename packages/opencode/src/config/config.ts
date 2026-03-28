@@ -529,7 +529,7 @@ export namespace Config {
       enabled: z
         .boolean()
         .optional()
-        .describe("Enable macOS sandboxing for bash, session shell commands, PTY initial spawns, and LSP launches"),
+        .describe("Enable macOS sandboxing for bash, session shell commands, and PTY initial spawns"),
       preset: z.string().optional().describe("Named sandbox preset (default, strict, network, or a custom preset)"),
       mode: z
         .enum(["workspace-write", "read-only"])
