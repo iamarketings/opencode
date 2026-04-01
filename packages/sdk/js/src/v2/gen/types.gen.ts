@@ -1417,6 +1417,10 @@ export type Config = {
    * JSON schema reference for configuration validation
    */
   $schema?: string
+  /**
+   * Custom logo configuration. Set to false to disable, or provide a path to a text file containing the logo (supports ANSI escape codes).
+   */
+  logo?: false | string
   logLevel?: LogLevel
   server?: ServerConfig
   /**
@@ -2627,6 +2631,33 @@ export type ConfigUpdateResponses = {
 }
 
 export type ConfigUpdateResponse = ConfigUpdateResponses[keyof ConfigUpdateResponses]
+
+export type ConfigLogoData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+  }
+  url: "/config/logo"
+}
+
+export type ConfigLogoResponses = {
+  /**
+   * Logo content
+   */
+  200: {
+    /**
+     * Custom logo content, or null to use default
+     */
+    content: string | null
+    /**
+     * Whether the logo is disabled
+     */
+    disabled: boolean
+  }
+}
+
+export type ConfigLogoResponse = ConfigLogoResponses[keyof ConfigLogoResponses]
 
 export type ConfigProvidersData = {
   body?: never
