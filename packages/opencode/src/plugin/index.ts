@@ -23,6 +23,7 @@ export namespace Plugin {
 
   type State = {
     hooks: Hooks[]
+    config: Config.Info
   }
 
   // Hook names that follow the (input, output) => Promise<void> trigger pattern
@@ -41,6 +42,7 @@ export namespace Plugin {
       output: Output,
     ) => Effect.Effect<Output>
     readonly list: () => Effect.Effect<Hooks[]>
+    readonly config: () => Effect.Effect<Config.Info>
     readonly init: () => Effect.Effect<void>
   }
 
@@ -237,7 +239,7 @@ export namespace Plugin {
             Effect.forkScoped,
           )
 
-          return { hooks }
+          return { hooks, config: cfg }
         }),
       )
 
@@ -261,11 +263,16 @@ export namespace Plugin {
         return s.hooks
       })
 
+      const cfg = Effect.fn("Plugin.config")(function* () {
+        const s = yield* InstanceState.get(state)
+        return s.config
+      })
+
       const init = Effect.fn("Plugin.init")(function* () {
         yield* InstanceState.get(state)
       })
 
-      return Service.of({ trigger, list, init })
+      return Service.of({ trigger, list, config: cfg, init })
     }),
   )
 
@@ -286,5 +293,9 @@ export namespace Plugin {
 
   export async function init() {
     return runPromise((svc) => svc.init())
+  }
+
+  export async function config(): Promise<Config.Info> {
+    return runPromise((svc) => svc.config())
   }
 }
