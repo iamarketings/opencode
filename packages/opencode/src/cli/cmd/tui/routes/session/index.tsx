@@ -24,7 +24,7 @@ import { Prompt, type PromptRef } from "@tui/component/prompt"
 import type {
   AssistantMessage,
   Part,
-  Provider,
+  Provider as ProviderInfo,
   ToolPart,
   UserMessage,
   TextPart,
@@ -81,6 +81,12 @@ import * as Model from "../../util/model"
 import { formatTranscript } from "../../util/transcript"
 import { UI } from "@/cli/ui.ts"
 import { useTuiConfig } from "../../context/tui-config"
+import { ContextDump } from "@/session/dump"
+import { Instance } from "@/project/instance"
+import { SessionID } from "@/session/schema"
+import { Agent } from "@/agent/agent"
+import { Provider as Providers } from "@/provider/provider"
+import { ModelID, ProviderID } from "@/provider/schema"
 import { getScrollAcceleration } from "../../util/scroll"
 import { TuiPluginRuntime } from "../../plugin"
 
@@ -95,7 +101,7 @@ const context = createContext<{
   showDetails: () => boolean
   showGenericToolOutput: () => boolean
   diffWrapMode: () => "word" | "none"
-  providers: () => ReadonlyMap<string, Provider>
+  providers: () => ReadonlyMap<string, ProviderInfo>
   sync: ReturnType<typeof useSync>
   tui: ReturnType<typeof useTuiConfig>
 }>()
@@ -904,6 +910,104 @@ export function Session() {
           }
         } catch (error) {
           toast.show({ message: "Failed to export session", variant: "error" })
+        }
+        dialog.clear()
+      },
+    },
+    {
+      title: "Dump inference context",
+      value: "session.dump_context",
+      category: "Session",
+      hidden: !sync.data.config.experimental?.dump_context,
+      slash: {
+        name: "dump-context",
+      },
+      onSelect: async (dialog) => {
+        try {
+          const selected = local.model.current()
+          if (!selected) {
+            toast.show({
+              variant: "warning",
+              message: "Connect a provider to dump context",
+              duration: 3000,
+            })
+            return
+          }
+          const dir = sync.data.path.directory
+          const sessionID = SessionID.make(route.sessionID)
+          const file = await Instance.provide({
+            directory: dir,
+            fn: async () => {
+              const model = await Providers.getModel(
+                ProviderID.make(selected.providerID),
+                ModelID.make(selected.modelID),
+              )
+              const agent = await Agent.get(local.agent.current().name)
+              if (!agent) throw new Error(`Agent not found: ${local.agent.current().name}`)
+              const content = await ContextDump.assemble({
+                sessionID,
+                model,
+                agent,
+              })
+              return ContextDump.write({
+                sessionID,
+                content,
+                format: "text",
+              })
+            },
+          })
+          toast.show({ message: `Context dumped to ${file}`, variant: "success" })
+        } catch (error) {
+          toast.show({ message: `Failed to dump context: ${error}`, variant: "error" })
+        }
+        dialog.clear()
+      },
+    },
+    {
+      title: "Dump inference context (JSON)",
+      value: "session.dump_context_json",
+      category: "Session",
+      hidden: !sync.data.config.experimental?.dump_context,
+      slash: {
+        name: "dump-context-json",
+      },
+      onSelect: async (dialog) => {
+        try {
+          const selected = local.model.current()
+          if (!selected) {
+            toast.show({
+              variant: "warning",
+              message: "Connect a provider to dump context",
+              duration: 3000,
+            })
+            return
+          }
+          const dir = sync.data.path.directory
+          const sessionID = SessionID.make(route.sessionID)
+          const file = await Instance.provide({
+            directory: dir,
+            fn: async () => {
+              const model = await Providers.getModel(
+                ProviderID.make(selected.providerID),
+                ModelID.make(selected.modelID),
+              )
+              const agent = await Agent.get(local.agent.current().name)
+              if (!agent) throw new Error(`Agent not found: ${local.agent.current().name}`)
+              const content = await ContextDump.assemble({
+                sessionID,
+                model,
+                agent,
+              })
+              return ContextDump.write({
+                sessionID,
+                content,
+                format: "json",
+              })
+            },
+          })
+          toast.show({ message: `Context dumped to ${file}`, variant: "success" })
+        } catch (error) {
+          toast.show({ message: `Failed to dump context: ${error}`, variant: "error" })
         }
         dialog.clear()
       },

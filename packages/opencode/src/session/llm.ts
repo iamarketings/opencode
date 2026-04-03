@@ -77,6 +77,33 @@ export namespace LLM {
 
   export const defaultLayer = layer
 
+  export function buildSystem(input: Pick<StreamInput, "agent" | "model" | "system" | "user">) {
+    return [
+      [
+        ...(input.agent.prompt ? [input.agent.prompt] : SystemPrompt.provider(input.model)),
+        ...input.system,
+        ...(input.user.system ? [input.user.system] : []),
+      ]
+        .filter((x) => x)
+        .join("\n"),
+    ]
+  }
+
+  export async function transformSystem(input: { sessionID: string; model: Provider.Model; system: string[] }) {
+    const header = input.system[0]
+    await Plugin.trigger(
+      "experimental.chat.system.transform",
+      { sessionID: input.sessionID, model: input.model },
+      { system: input.system },
+    )
+    if (input.system.length > 2 && input.system[0] === header) {
+      const rest = input.system.slice(1)
+      input.system.length = 0
+      input.system.push(header, rest.join("\n"))
+    }
+    return input.system
+  }
+
   export async function stream(input: StreamRequest) {
     const l = log
       .clone()
@@ -99,32 +126,11 @@ export namespace LLM {
     // TODO: move this to a proper hook
     const isOpenaiOauth = provider.id === "openai" && auth?.type === "oauth"
 
-    const system: string[] = []
-    system.push(
-      [
-        // use agent prompt otherwise provider prompt
-        ...(input.agent.prompt ? [input.agent.prompt] : SystemPrompt.provider(input.model)),
-        // any custom prompt passed into this call
-        ...input.system,
-        // any custom prompt from last user message
-        ...(input.user.system ? [input.user.system] : []),
-      ]
-        .filter((x) => x)
-        .join("\n"),
-    )
-
-    const header = system[0]
-    await Plugin.trigger(
-      "experimental.chat.system.transform",
-      { sessionID: input.sessionID, model: input.model },
-      { system },
-    )
-    // rejoin to maintain 2-part structure for caching if header unchanged
-    if (system.length > 2 && system[0] === header) {
-      const rest = system.slice(1)
-      system.length = 0
-      system.push(header, rest.join("\n"))
-    }
+    const system = await transformSystem({
+      sessionID: input.sessionID,
+      model: input.model,
+      system: buildSystem(input),
+    })
 
     const variant =
       !input.small && input.model.variants && input.user.variant ? input.model.variants[input.user.variant] : {}
@@ -336,7 +342,7 @@ export namespace LLM {
     })
   }
 
-  function resolveTools(input: Pick<StreamInput, "tools" | "agent" | "permission" | "user">) {
+  export function resolveTools(input: Pick<StreamInput, "tools" | "agent" | "permission" | "user">) {
     const disabled = Permission.disabled(
       Object.keys(input.tools),
       Permission.merge(input.agent.permission, input.permission ?? []),
