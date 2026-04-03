@@ -29,12 +29,51 @@ export namespace LLM {
     model: Provider.Model
     agent: Agent.Info
     permission?: Permission.Ruleset
+    /** Final system prompt chunks, already assembled and transformed via plugins. */
     system: string[]
     messages: ModelMessage[]
     small?: boolean
     tools: Record<string, Tool>
     retries?: number
     toolChoice?: "auto" | "required" | "none"
+  }
+
+  /** Assemble final system prompt from agent/provider prompt, custom parts, and user override. */
+  export function buildSystem(input: {
+    agent: Agent.Info
+    model: Provider.Model
+    parts: string[]
+    user?: { system?: string }
+  }): string[] {
+    return [
+      [
+        ...(input.agent.prompt ? [input.agent.prompt] : SystemPrompt.provider(input.model)),
+        ...input.parts,
+        ...(input.user?.system ? [input.user.system] : []),
+      ]
+        .filter((x) => x)
+        .join("\n"),
+    ]
+  }
+
+  /** Fire system.transform plugin hook and rejoin for prompt-prefix caching. */
+  export async function transformSystem(input: {
+    sessionID?: string
+    model: Provider.Model
+    system: string[]
+  }) {
+    const header = input.system[0]
+    await Plugin.trigger(
+      "experimental.chat.system.transform",
+      { sessionID: input.sessionID, model: input.model },
+      { system: input.system },
+    )
+    // rejoin to maintain 2-part structure for caching if header unchanged
+    if (input.system.length > 2 && input.system[0] === header) {
+      const rest = input.system.slice(1)
+      input.system.length = 0
+      input.system.push(header, rest.join("\n"))
+    }
   }
 
   export type StreamRequest = StreamInput & {
@@ -99,32 +138,9 @@ export namespace LLM {
     // TODO: move this to a proper hook
     const isOpenaiOauth = provider.id === "openai" && auth?.type === "oauth"
 
-    const system: string[] = []
-    system.push(
-      [
-        // use agent prompt otherwise provider prompt
-        ...(input.agent.prompt ? [input.agent.prompt] : SystemPrompt.provider(input.model)),
-        // any custom prompt passed into this call
-        ...input.system,
-        // any custom prompt from last user message
-        ...(input.user.system ? [input.user.system] : []),
-      ]
-        .filter((x) => x)
-        .join("\n"),
-    )
-
-    const header = system[0]
-    await Plugin.trigger(
-      "experimental.chat.system.transform",
-      { sessionID: input.sessionID, model: input.model },
-      { system },
-    )
-    // rejoin to maintain 2-part structure for caching if header unchanged
-    if (system.length > 2 && system[0] === header) {
-      const rest = system.slice(1)
-      system.length = 0
-      system.push(header, rest.join("\n"))
-    }
+    // input.system is already the final system prompt — assembled and transformed
+    // via LLM.buildSystem() and LLM.transformSystem() in the caller (prompt.ts)
+    const system = input.system
 
     const variant =
       !input.small && input.model.variants && input.user.variant ? input.model.variants[input.user.variant] : {}
