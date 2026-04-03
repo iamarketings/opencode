@@ -1,12 +1,12 @@
 import type { Hooks, PluginInput, Plugin as PluginInstance, PluginModule } from "@opencode-ai/plugin"
 import { Config } from "../config/config"
 import { Bus } from "../bus"
+import { BusEvent } from "../bus/bus-event"
 import { Log } from "../util/log"
+import z from "zod"
 import { createOpencodeClient } from "@opencode-ai/sdk"
 import { Flag } from "../flag/flag"
 import { CodexAuthPlugin } from "./codex"
-import { Session } from "../session"
-import { NamedError } from "@opencode-ai/util/error"
 import { CopilotAuthPlugin } from "./github-copilot/copilot"
 import { gitlabAuthPlugin as GitlabAuthPlugin } from "opencode-gitlab-auth"
 import { PoeAuthPlugin } from "opencode-poe-auth"
@@ -19,6 +19,15 @@ import { parsePluginSpecifier, readPluginId, readV1Plugin, resolvePluginId } fro
 
 export namespace Plugin {
   const log = Log.create({ service: "plugin" })
+
+  export const Event = {
+    Error: BusEvent.define(
+      "plugin.error",
+      z.object({
+        message: z.string(),
+      }),
+    ),
+  }
 
   type State = {
     hooks: Hooks[]
@@ -72,10 +81,6 @@ export namespace Plugin {
     }
 
     return result
-  }
-
-  function publishPluginError(bus: Bus.Interface, message: string) {
-    Effect.runFork(bus.publish(Session.Event.Error, { error: new NamedError.Unknown({ message }).toObject() }))
   }
 
   async function applyPlugin(load: PluginLoader.Loaded, input: PluginInput, hooks: Hooks[]) {
@@ -161,24 +166,24 @@ export namespace Plugin {
                   if (stage === "install") {
                     const parsed = parsePluginSpecifier(spec)
                     log.error("failed to install plugin", { pkg: parsed.pkg, version: parsed.version, error: message })
-                    publishPluginError(bus, `Failed to install plugin ${parsed.pkg}@${parsed.version}: ${message}`)
+                    Bus.publish(Plugin.Event.Error, { message: `Failed to install plugin ${parsed.pkg}@${parsed.version}: ${message}` })
                     return
                   }
 
                   if (stage === "compatibility") {
                     log.warn("plugin incompatible", { path: spec, error: message })
-                    publishPluginError(bus, `Plugin ${spec} skipped: ${message}`)
+                    Bus.publish(Plugin.Event.Error, { message: `Plugin ${spec} skipped: ${message}` })
                     return
                   }
 
                   if (stage === "entry") {
                     log.error("failed to resolve plugin server entry", { path: spec, error: message })
-                    publishPluginError(bus, `Failed to load plugin ${spec}: ${message}`)
+                    Bus.publish(Plugin.Event.Error, { message: `Failed to load plugin ${spec}: ${message}` })
                     return
                   }
 
                   log.error("failed to load plugin", { path: spec, target: resolved?.entry, error: message })
-                  publishPluginError(bus, `Failed to load plugin ${spec}: ${message}`)
+                  Bus.publish(Plugin.Event.Error, { message: `Failed to load plugin ${spec}: ${message}` })
                 },
               },
             }),
@@ -197,10 +202,8 @@ export namespace Plugin {
               },
             }).pipe(
               Effect.catch((message) =>
-                bus.publish(Session.Event.Error, {
-                  error: new NamedError.Unknown({
-                    message: `Failed to load plugin ${load.spec}: ${message}`,
-                  }).toObject(),
+                bus.publish(Plugin.Event.Error, {
+                  message: `Failed to load plugin ${load.spec}: ${message}`,
                 }),
               ),
             )
