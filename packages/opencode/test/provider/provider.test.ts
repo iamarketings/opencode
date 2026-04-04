@@ -374,6 +374,63 @@ test("parseModel handles model IDs with slashes", () => {
   expect(String(result.modelID)).toBe("anthropic/claude-3-opus")
 })
 
+test("getModel resolves model with provider-prefixed key via config", async () => {
+  await using tmp = await tmpdir({
+    init: async (dir) => {
+      await Bun.write(
+        path.join(dir, "opencode.json"),
+        JSON.stringify({
+          $schema: "https://opencode.ai/config.json",
+          provider: {
+            openrouter: {
+              models: {
+                "openrouter/sherlock-think-alpha": {
+                  id: "sherlock-think-alpha",
+                  provider: {
+                    npm: "@openrouter/ai-sdk-provider",
+                  },
+                },
+                "anthropic/claude-sonnet-4": {
+                  id: "anthropic/claude-sonnet-4",
+                  provider: {
+                    npm: "@openrouter/ai-sdk-provider",
+                  },
+                },
+              },
+            },
+          },
+        }),
+      )
+    },
+  })
+  await Instance.provide({
+    directory: tmp.path,
+    init: async () => {
+      Env.set("OPENROUTER_API_KEY", "test-key")
+    },
+    fn: async () => {
+      const providers = await Provider.list()
+      const openrouter = providers[ProviderID.make("openrouter")]
+      expect(openrouter).toBeDefined()
+
+      // Verify the model exists with the provider-prefixed key
+      const keys = Object.keys(openrouter.models)
+      expect(keys).toContain("openrouter/sherlock-think-alpha")
+
+      // modelID without provider prefix — parseModel("openrouter/sherlock-think-alpha")
+      // splits to modelID="sherlock-think-alpha" but db key is "openrouter/sherlock-think-alpha"
+      const model1 = await Provider.getModel(ProviderID.make("openrouter"), ModelID.make("sherlock-think-alpha"))
+      expect(model1).toBeDefined()
+      expect(String(model1.id)).toBe("openrouter/sherlock-think-alpha")
+
+      // modelID with nested slashes — the working case
+      const model2 = await Provider.getModel(ProviderID.make("openrouter"), ModelID.make("anthropic/claude-sonnet-4"))
+      expect(model2).toBeDefined()
+      expect(String(model2.id)).toBe("anthropic/claude-sonnet-4")
+    },
+  })
+})
+
 test("defaultModel returns first available model when no config set", async () => {
   await using tmp = await tmpdir({
     init: async (dir) => {

@@ -1449,7 +1449,7 @@ export namespace Provider {
           throw new ModelNotFoundError({ providerID, modelID, suggestions: matches.map((m) => m.target) })
         }
 
-        const info = provider.models[modelID]
+        const info = provider.models[modelID] ?? provider.models[`${providerID}/${modelID}`]
         if (!info) {
           const available = Object.keys(provider.models)
           const matches = fuzzysort.go(modelID, available, { limit: 3, threshold: -10000 })
