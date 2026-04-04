@@ -949,8 +949,32 @@ NOTE: At any point in time through this workflow you should feel free to ask the
         return yield* provider.defaultModel()
       })
 
+      const current = Effect.fnUntraced(function* (sessionID: SessionID) {
+        return yield* Effect.promise(async () => {
+          for await (const item of MessageV2.stream(sessionID)) {
+            if (item.info.role === "user") {
+              return {
+                agent: item.info.agent,
+                model: item.info.model,
+              }
+            }
+            if (item.info.role === "assistant") {
+              return {
+                agent: item.info.agent,
+                model: {
+                  providerID: item.info.providerID,
+                  modelID: item.info.modelID,
+                  variant: item.info.variant,
+                },
+              }
+            }
+          }
+        })
+      })
+
       const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (input: PromptInput) {
-        const agentName = input.agent || (yield* agents.defaultAgent())
+        const cur = yield* current(input.sessionID)
+        const agentName = input.agent || cur?.agent || (yield* agents.defaultAgent())
         const ag = yield* agents.get(agentName)
         if (!ag) {
           const available = (yield* agents.list()).filter((a) => !a.hidden).map((a) => a.name)
@@ -960,13 +984,16 @@ NOTE: At any point in time through this workflow you should feel free to ask the
           throw error
         }
 
-        const model = input.model ?? ag.model ?? (yield* lastModel(input.sessionID))
+        const currentModel = input.agent ? undefined : cur?.model
+        const model = input.model ?? currentModel ?? ag.model ?? (yield* lastModel(input.sessionID))
         const same = ag.model && model.providerID === ag.model.providerID && model.modelID === ag.model.modelID
         const full =
           !input.variant && ag.variant && same
             ? yield* provider.getModel(model.providerID, model.modelID).pipe(Effect.catchDefect(() => Effect.void))
             : undefined
-        const variant = input.variant ?? (ag.variant && full?.variants?.[ag.variant] ? ag.variant : undefined)
+        const variant =
+          input.variant ??
+          (currentModel ? currentModel.variant : ag.variant && full?.variants?.[ag.variant] ? ag.variant : undefined)
 
         const info: MessageV2.User = {
           id: input.messageID ?? MessageID.ascending(),
