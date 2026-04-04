@@ -1,7 +1,10 @@
 import { Hono } from "hono"
 import { describeRoute, validator, resolver } from "hono-openapi"
+import { HTTPException } from 'hono/http-exception';
 import z from "zod"
 import { ProviderID, ModelID } from "../../provider/schema"
+import { SessionID } from '../../session/schema';
+import { NotFoundError } from '../../storage/db';
 import { ToolRegistry } from "../../tool/registry"
 import { Worktree } from "../../worktree"
 import { Instance } from "../../project/instance"
@@ -74,11 +77,19 @@ export const ExperimentalRoutes = lazy(() =>
         z.object({
           provider: z.string(),
           model: z.string(),
+          sessionID: SessionID.zod,
         }),
       ),
       async (c) => {
-        const { provider, model } = c.req.valid("query")
-        const tools = await ToolRegistry.tools({ providerID: ProviderID.make(provider), modelID: ModelID.make(model) })
+        const { provider, model, sessionID } = c.req.valid("query")
+        await Session.get(sessionID).catch((err) => {
+          if (err instanceof NotFoundError) throw new HTTPException(404, { message: err.message })
+          throw err
+        })
+        const tools = await ToolRegistry.tools({
+          model: { providerID: ProviderID.make(provider), modelID: ModelID.make(model) },
+          sessionID,
+        })
         return c.json(
           tools.map((t) => ({
             id: t.id,

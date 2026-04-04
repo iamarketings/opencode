@@ -1,3 +1,4 @@
+import type { SessionID } from '../session/schema';
 import { PlanExitTool } from "./plan"
 import { QuestionTool } from "./question"
 import { BashTool } from "./bash"
@@ -49,10 +50,11 @@ export namespace ToolRegistry {
       task: Tool.Info
       read: Tool.Info
     }
-    readonly tools: (
-      model: { providerID: ProviderID; modelID: ModelID },
-      agent?: Agent.Info,
-    ) => Effect.Effect<(Tool.Def & { id: string })[]>
+    readonly tools: (input: {
+      model: { providerID: ProviderID; modelID: ModelID }
+      sessionID: SessionID
+      agent?: Agent.Info
+    }) => Effect.Effect<(Tool.Def & { id: string })[]>
   }
 
   export class Service extends ServiceMap.Service<Service, Interface>()("@opencode/ToolRegistry") {}
@@ -174,10 +176,12 @@ export namespace ToolRegistry {
           return tools.map((t) => t.id)
         })
 
-        const tools = Effect.fn("ToolRegistry.tools")(function* (
-          model: { providerID: ProviderID; modelID: ModelID },
-          agent?: Agent.Info,
-        ) {
+        const tools = Effect.fn("ToolRegistry.tools")(function* (input: {
+          model: { providerID: ProviderID; modelID: ModelID }
+          sessionID: SessionID
+          agent?: Agent.Info
+        }) {
+          const { model, agent } = input
           const s = yield* InstanceState.get(state)
           const allTools = yield* all(s.custom)
           const filtered = allTools.filter((tool) => {
@@ -236,13 +240,11 @@ export namespace ToolRegistry {
     return runPromise((svc) => svc.ids())
   }
 
-  export async function tools(
-    model: {
-      providerID: ProviderID
-      modelID: ModelID
-    },
-    agent?: Agent.Info,
-  ): Promise<(Tool.Def & { id: string })[]> {
-    return runPromise((svc) => svc.tools(model, agent))
+  export async function tools(input: {
+    model: { providerID: ProviderID; modelID: ModelID }
+    sessionID: SessionID
+    agent?: Agent.Info
+  }): Promise<(Tool.Def & { id: string })[]> {
+    return runPromise((svc) => svc.tools(input))
   }
 }
