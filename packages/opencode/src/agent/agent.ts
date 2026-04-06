@@ -13,6 +13,7 @@ import PROMPT_COMPACTION from "./prompt/compaction.txt"
 import PROMPT_EXPLORE from "./prompt/explore.txt"
 import PROMPT_SUMMARY from "./prompt/summary.txt"
 import PROMPT_TITLE from "./prompt/title.txt"
+import PROMPT_SIDEKICK from "./prompt/sidekick.txt"
 import { Permission } from "@/permission"
 import { mergeDeep, pipe, sortBy, values } from "remeda"
 import { Global } from "@/global"
@@ -231,6 +232,20 @@ export namespace Agent {
               ),
               prompt: PROMPT_SUMMARY,
             },
+            sidekick: {
+              name: "sidekick",
+              mode: "primary",
+              options: {},
+              native: true,
+              hidden: true,
+              prompt: PROMPT_SIDEKICK,
+              permission: Permission.merge(
+                defaults,
+                Permission.fromConfig({
+                  "*": "deny",
+                }),
+              ),
+            },
           }
 
           for (const [key, value] of Object.entries(cfg.agent ?? {})) {
@@ -259,11 +274,13 @@ export namespace Agent {
             item.name = value.name ?? item.name
             item.steps = value.steps ?? item.steps
             item.options = mergeDeep(item.options, value.options ?? {})
-            item.permission = Permission.merge(item.permission, Permission.fromConfig(value.permission ?? {}))
+            if (key !== "sidekick")
+              item.permission = Permission.merge(item.permission, Permission.fromConfig(value.permission ?? {}))
           }
 
           // Ensure Truncate.GLOB is allowed unless explicitly configured
           for (const name in agents) {
+            if (name === "sidekick") continue
             const agent = agents[name]
             const explicit = agent.permission.some((r) => {
               if (r.permission !== "external_directory") return false

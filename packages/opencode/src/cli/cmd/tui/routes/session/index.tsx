@@ -60,7 +60,7 @@ import { DialogConfirm } from "@tui/ui/dialog-confirm"
 import { DialogTimeline } from "./dialog-timeline"
 import { DialogForkFromTimeline } from "./dialog-fork-from-timeline"
 import { DialogSessionRename } from "../../component/dialog-session-rename"
-import { Sidebar } from "./sidebar"
+import { Sidebar, setSidebarTab, sidebarTab } from "./sidebar"
 import { SubagentFooter } from "./subagent-footer.tsx"
 import { Flag } from "@/flag/flag"
 import { LANGUAGE_EXTENSIONS } from "@/lsp/language"
@@ -118,7 +118,7 @@ export function Session() {
   const children = createMemo(() => {
     const parentID = session()?.parentID ?? session()?.id
     return sync.data.session
-      .filter((x) => x.parentID === parentID || x.id === parentID)
+      .filter((x) => (x.parentID === parentID || x.id === parentID) && x.kind !== "sidekick")
       .toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   })
   const messages = createMemo(() => sync.data.message[route.sessionID] ?? [])
@@ -568,6 +568,26 @@ export function Session() {
           setSidebar(() => (isVisible ? "hide" : "auto"))
           setSidebarOpen(!isVisible)
         })
+        dialog.clear()
+      },
+    },
+    {
+      title: sidebarTab() === "sidekick" ? "Close sidekick" : "Open sidekick",
+      value: "session.sidekick.toggle",
+      keybind: "ctrl+shift+k",
+      category: "Session",
+      onSelect: (dialog) => {
+        if (sidebarTab() === "sidekick") {
+          setSidebarTab("plugins")
+        } else {
+          setSidebarTab("sidekick")
+          if (!sidebarVisible()) {
+            batch(() => {
+              setSidebar(() => "auto")
+              setSidebarOpen(true)
+            })
+          }
+        }
         dialog.clear()
       },
     },

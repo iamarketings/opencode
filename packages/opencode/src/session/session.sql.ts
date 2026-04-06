@@ -1,4 +1,5 @@
-import { sqliteTable, text, integer, index, primaryKey } from "drizzle-orm/sqlite-core"
+import { sql } from "drizzle-orm"
+import { sqliteTable, text, integer, index, primaryKey, uniqueIndex, check } from "drizzle-orm/sqlite-core"
 import { ProjectTable } from "../project/project.sql"
 import type { MessageV2 } from "./message-v2"
 import type { Snapshot } from "../snapshot"
@@ -21,6 +22,7 @@ export const SessionTable = sqliteTable(
       .references(() => ProjectTable.id, { onDelete: "cascade" }),
     workspace_id: text().$type<WorkspaceID>(),
     parent_id: text().$type<SessionID>(),
+    kind: text().$type<"default" | "sidekick">().notNull().default("default"),
     slug: text().notNull(),
     directory: text().notNull(),
     title: text().notNull(),
@@ -40,6 +42,11 @@ export const SessionTable = sqliteTable(
     index("session_project_idx").on(table.project_id),
     index("session_workspace_idx").on(table.workspace_id),
     index("session_parent_idx").on(table.parent_id),
+    index("session_kind_idx").on(table.kind),
+    uniqueIndex("session_parent_kind_uniq")
+      .on(table.parent_id, table.kind)
+      .where(sql`kind = 'sidekick'`),
+    check("session_sidekick_parent_chk", sql`kind <> 'sidekick' OR parent_id IS NOT NULL`),
   ],
 )
 

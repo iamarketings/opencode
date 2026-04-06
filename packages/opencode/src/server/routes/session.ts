@@ -17,12 +17,35 @@ import { Log } from "../../util/log"
 import { Permission } from "@/permission"
 import { PermissionID } from "@/permission/schema"
 import { ModelID, ProviderID } from "@/provider/schema"
+import { Sidekick } from "../../session/sidekick"
+import { HTTPException } from "hono/http-exception"
 import { errors } from "../error"
 import { lazy } from "../../util/lazy"
 import { Bus } from "../../bus"
 import { NamedError } from "@opencode-ai/util/error"
 
 const log = Log.create({ service: "server" })
+
+async function rejectSidekick(sessionID: SessionID) {
+  const session = await Session.get(sessionID)
+  if (session.kind === "sidekick")
+    throw new HTTPException(422, { message: "Sidekick sessions cannot be prompted through generic routes. Use the /sidekick endpoint instead." })
+}
+
+const SIDEKICK_CLIENT_ERRORS = [
+  "Cannot create a sidekick of a sidekick session",
+  "Cannot build sidekick context from a sidekick session",
+  "Cannot reset a sidekick of a sidekick session",
+  "Cannot inject into a sidekick session",
+  "Parent session belongs to a different project",
+]
+
+function rethrowSidekickErrors(err: unknown): never {
+  if (err instanceof HTTPException) throw err
+  if (err instanceof Error && SIDEKICK_CLIENT_ERRORS.some((msg) => err.message === msg))
+    throw new HTTPException(422, { message: err.message })
+  throw err
+}
 
 export const SessionRoutes = lazy(() =>
   new Hono()
@@ -205,10 +228,11 @@ export const SessionRoutes = lazy(() =>
           },
         },
       }),
-      validator("json", Session.create.schema.optional()),
+      validator("json", Session.create.schema.unwrap().omit({ kind: true }).optional()),
       async (c) => {
         const body = c.req.valid("json") ?? {}
-        const session = await Session.create(body)
+        // Prevent external clients from creating sidekick sessions via public API
+        const session = await Session.create({ ...body, kind: "default" })
         return c.json(session)
       },
     )
@@ -279,6 +303,7 @@ export const SessionRoutes = lazy(() =>
       ),
       async (c) => {
         const sessionID = c.req.valid("param").sessionID
+        await rejectSidekick(sessionID)
         const updates = c.req.valid("json")
 
         if (updates.title !== undefined) {
@@ -320,6 +345,7 @@ export const SessionRoutes = lazy(() =>
       validator("json", Session.initialize.schema.omit({ sessionID: true })),
       async (c) => {
         const sessionID = c.req.valid("param").sessionID
+        await rejectSidekick(sessionID)
         const body = c.req.valid("json")
         await Session.initialize({ ...body, sessionID })
         return c.json(true)
@@ -351,6 +377,7 @@ export const SessionRoutes = lazy(() =>
       validator("json", Session.fork.schema.omit({ sessionID: true })),
       async (c) => {
         const sessionID = c.req.valid("param").sessionID
+        await rejectSidekick(sessionID)
         const body = c.req.valid("json")
         const result = await Session.fork({ ...body, sessionID })
         return c.json(result)
@@ -381,7 +408,9 @@ export const SessionRoutes = lazy(() =>
         }),
       ),
       async (c) => {
-        await SessionPrompt.cancel(c.req.valid("param").sessionID)
+        const sessionID = c.req.valid("param").sessionID
+        await rejectSidekick(sessionID)
+        await SessionPrompt.cancel(sessionID)
         return c.json(true)
       },
     )
@@ -411,6 +440,7 @@ export const SessionRoutes = lazy(() =>
       ),
       async (c) => {
         const sessionID = c.req.valid("param").sessionID
+        await rejectSidekick(sessionID)
         await Session.share(sessionID)
         const session = await Session.get(sessionID)
         return c.json(session)
@@ -481,6 +511,7 @@ export const SessionRoutes = lazy(() =>
       ),
       async (c) => {
         const sessionID = c.req.valid("param").sessionID
+        await rejectSidekick(sessionID)
         await Session.unshare(sessionID)
         const session = await Session.get(sessionID)
         return c.json(session)
@@ -520,6 +551,7 @@ export const SessionRoutes = lazy(() =>
       ),
       async (c) => {
         const sessionID = c.req.valid("param").sessionID
+        await rejectSidekick(sessionID)
         const body = c.req.valid("json")
         const session = await Session.get(sessionID)
         await SessionRevert.cleanup(session)
@@ -699,6 +731,7 @@ export const SessionRoutes = lazy(() =>
       ),
       async (c) => {
         const params = c.req.valid("param")
+        await rejectSidekick(params.sessionID)
         await SessionPrompt.assertNotBusy(params.sessionID)
         await Session.removeMessage({
           sessionID: params.sessionID,
@@ -734,6 +767,7 @@ export const SessionRoutes = lazy(() =>
       ),
       async (c) => {
         const params = c.req.valid("param")
+        await rejectSidekick(params.sessionID)
         await Session.removePart({
           sessionID: params.sessionID,
           messageID: params.messageID,
@@ -770,6 +804,7 @@ export const SessionRoutes = lazy(() =>
       validator("json", MessageV2.Part),
       async (c) => {
         const params = c.req.valid("param")
+        await rejectSidekick(params.sessionID)
         const body = c.req.valid("json")
         if (body.id !== params.partID || body.messageID !== params.messageID || body.sessionID !== params.sessionID) {
           throw new Error(
@@ -815,6 +850,7 @@ export const SessionRoutes = lazy(() =>
         c.header("Content-Type", "application/json")
         return stream(c, async (stream) => {
           const sessionID = c.req.valid("param").sessionID
+          await rejectSidekick(sessionID)
           const body = c.req.valid("json")
           const msg = await SessionPrompt.prompt({ ...body, sessionID })
           stream.write(JSON.stringify(msg))
@@ -847,6 +883,7 @@ export const SessionRoutes = lazy(() =>
         c.header("Content-Type", "application/json")
         return stream(c, async () => {
           const sessionID = c.req.valid("param").sessionID
+          await rejectSidekick(sessionID)
           const body = c.req.valid("json")
           SessionPrompt.prompt({ ...body, sessionID }).catch((err) => {
             log.error("prompt_async failed", { sessionID, error: err })
@@ -890,6 +927,7 @@ export const SessionRoutes = lazy(() =>
       validator("json", SessionPrompt.CommandInput.omit({ sessionID: true })),
       async (c) => {
         const sessionID = c.req.valid("param").sessionID
+        await rejectSidekick(sessionID)
         const body = c.req.valid("json")
         const msg = await SessionPrompt.command({ ...body, sessionID })
         return c.json(msg)
@@ -922,6 +960,7 @@ export const SessionRoutes = lazy(() =>
       validator("json", SessionPrompt.ShellInput.omit({ sessionID: true })),
       async (c) => {
         const sessionID = c.req.valid("param").sessionID
+        await rejectSidekick(sessionID)
         const body = c.req.valid("json")
         const msg = await SessionPrompt.shell({ ...body, sessionID })
         return c.json(msg)
@@ -954,6 +993,7 @@ export const SessionRoutes = lazy(() =>
       validator("json", SessionRevert.RevertInput.omit({ sessionID: true })),
       async (c) => {
         const sessionID = c.req.valid("param").sessionID
+        await rejectSidekick(sessionID)
         log.info("revert", c.req.valid("json"))
         const session = await SessionRevert.revert({
           sessionID,
@@ -988,8 +1028,171 @@ export const SessionRoutes = lazy(() =>
       ),
       async (c) => {
         const sessionID = c.req.valid("param").sessionID
+        await rejectSidekick(sessionID)
         const session = await SessionRevert.unrevert({ sessionID })
         return c.json(session)
+      },
+    )
+    .get(
+      "/:sessionID/sidekick",
+      describeRoute({
+        summary: "Get sidekick session",
+        description: "Get the sidekick session associated with a parent session. Creates one if it does not exist.",
+        operationId: "session.sidekick.get",
+        responses: {
+          200: {
+            description: "Sidekick session",
+            content: {
+              "application/json": {
+                schema: resolver(Session.Info),
+              },
+            },
+          },
+          ...errors(400, 404),
+        },
+      }),
+      validator(
+        "param",
+        z.object({
+          sessionID: SessionID.zod,
+        }),
+      ),
+      async (c) => {
+        try {
+          const session = await Sidekick.ensure(c.req.valid("param").sessionID)
+          return c.json(session)
+        } catch (err) {
+          rethrowSidekickErrors(err)
+        }
+      },
+    )
+    .post(
+      "/:sessionID/sidekick",
+      describeRoute({
+        summary: "Send sidekick message",
+        description: "Send a message to the sidekick session. Automatically injects parent conversation context.",
+        operationId: "session.sidekick.prompt",
+        responses: {
+          204: {
+            description: "Sidekick prompt accepted",
+          },
+          ...errors(400, 404),
+        },
+      }),
+      validator(
+        "param",
+        z.object({
+          sessionID: SessionID.zod,
+        }),
+      ),
+      validator(
+        "json",
+        z.object({
+          text: z.string(),
+          model: z
+            .object({
+              providerID: ProviderID.zod,
+              modelID: ModelID.zod,
+            })
+            .optional(),
+        }),
+      ),
+      async (c) => {
+        c.status(204)
+        c.header("Content-Type", "application/json")
+        return stream(c, async () => {
+          try {
+            const parentID = c.req.valid("param").sessionID
+            const body = c.req.valid("json")
+            // Resolve the sidekick session ID before firing the async prompt
+            // so errors are attributed to the sidekick, not the parent
+            const sidekick = await Sidekick.ensure(parentID)
+            Sidekick.prompt({ parentID, text: body.text, model: body.model }).catch((err) => {
+              log.error("sidekick prompt failed", { sessionID: sidekick.id, error: err })
+              Bus.publish(Session.Event.Error, {
+                sessionID: sidekick.id,
+                error: new NamedError.Unknown({ message: err instanceof Error ? err.message : String(err) }).toObject(),
+              })
+            })
+          } catch (err) {
+            rethrowSidekickErrors(err)
+          }
+        })
+      },
+    )
+    .delete(
+      "/:sessionID/sidekick",
+      describeRoute({
+        summary: "Reset sidekick session",
+        description:
+          "Delete the existing sidekick session for a parent, allowing a fresh one to be created on the next request.",
+        operationId: "session.sidekick.reset",
+        responses: {
+          200: {
+            description: "Sidekick reset result",
+            content: {
+              "application/json": {
+                schema: resolver(z.boolean()),
+              },
+            },
+          },
+          ...errors(400, 404),
+        },
+      }),
+      validator(
+        "param",
+        z.object({
+          sessionID: SessionID.zod,
+        }),
+      ),
+      async (c) => {
+        try {
+          const parentID = c.req.valid("param").sessionID
+          const deleted = await Sidekick.reset(parentID)
+          return c.json(deleted)
+        } catch (err) {
+          rethrowSidekickErrors(err)
+        }
+      },
+    )
+    .post(
+      "/:sessionID/sidekick/inject",
+      describeRoute({
+        summary: "Inject sidekick message",
+        description: "Inject a sidekick conclusion into the parent conversation as a user message.",
+        operationId: "session.sidekick.inject",
+        responses: {
+          200: {
+            description: "Injected message",
+            content: {
+              "application/json": {
+                schema: resolver(MessageV2.Info),
+              },
+            },
+          },
+          ...errors(400, 404),
+        },
+      }),
+      validator(
+        "param",
+        z.object({
+          sessionID: SessionID.zod,
+        }),
+      ),
+      validator(
+        "json",
+        z.object({
+          text: z.string(),
+        }),
+      ),
+      async (c) => {
+        try {
+          const parentID = c.req.valid("param").sessionID
+          const msg = await Sidekick.inject({ parentID, text: c.req.valid("json").text })
+          return c.json(msg)
+        } catch (err) {
+          rethrowSidekickErrors(err)
+        }
       },
     )
     .post(
@@ -1021,6 +1224,7 @@ export const SessionRoutes = lazy(() =>
       validator("json", z.object({ response: Permission.Reply })),
       async (c) => {
         const params = c.req.valid("param")
+        await rejectSidekick(params.sessionID)
         Permission.reply({
           requestID: params.permissionID,
           reply: c.req.valid("json").response,

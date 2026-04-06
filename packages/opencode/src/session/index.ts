@@ -73,6 +73,7 @@ export namespace Session {
       workspaceID: row.workspace_id ?? undefined,
       directory: row.directory,
       parentID: row.parent_id ?? undefined,
+      kind: row.kind,
       title: row.title,
       version: row.version,
       summary,
@@ -94,6 +95,7 @@ export namespace Session {
       project_id: info.projectID,
       workspace_id: info.workspaceID,
       parent_id: info.parentID,
+      kind: info.kind,
       slug: info.slug,
       directory: info.directory,
       title: info.title,
@@ -130,6 +132,7 @@ export namespace Session {
       workspaceID: WorkspaceID.zod.optional(),
       directory: z.string(),
       parentID: SessionID.zod.optional(),
+      kind: z.enum(["default", "sidekick"]),
       summary: z
         .object({
           additions: z.number(),
@@ -315,6 +318,7 @@ export namespace Session {
   export interface Interface {
     readonly create: (input?: {
       parentID?: SessionID
+      kind?: Info["kind"]
       title?: string
       permission?: Permission.Ruleset
       workspaceID?: WorkspaceID
@@ -379,6 +383,7 @@ export namespace Session {
         id?: SessionID
         title?: string
         parentID?: SessionID
+        kind?: Info["kind"]
         workspaceID?: WorkspaceID
         directory: string
         permission?: Permission.Ruleset
@@ -392,6 +397,7 @@ export namespace Session {
           directory: input.directory,
           workspaceID: input.workspaceID,
           parentID: input.parentID,
+          kind: input.kind ?? "default",
           title: input.title ?? createDefaultTitle(!!input.parentID),
           permission: input.permission,
           time: {
@@ -427,6 +433,8 @@ export namespace Session {
       })
 
       const share = Effect.fn("Session.share")(function* (id: SessionID) {
+        const session = yield* get(id)
+        if (session.kind === "sidekick") throw new Error("Cannot share a sidekick session")
         const cfg = yield* config.get()
         if (cfg.share === "disabled") throw new Error("Sharing is disabled in configuration")
         const result = yield* Effect.promise(async () => {
@@ -451,7 +459,13 @@ export namespace Session {
           d
             .select()
             .from(SessionTable)
-            .where(and(eq(SessionTable.project_id, ctx.project.id), eq(SessionTable.parent_id, parentID)))
+            .where(
+              and(
+                eq(SessionTable.project_id, ctx.project.id),
+                eq(SessionTable.parent_id, parentID),
+                eq(SessionTable.kind, "default"),
+              ),
+            )
             .all(),
         )
         return rows.map(fromRow)
@@ -460,9 +474,16 @@ export namespace Session {
       const remove: (sessionID: SessionID) => Effect.Effect<void> = Effect.fnUntraced(function* (sessionID: SessionID) {
         try {
           const session = yield* get(sessionID)
-          const kids = yield* children(sessionID)
+          // query ALL children (including sidekick) so nothing is orphaned
+          const kids = yield* db((d) =>
+            d
+              .select()
+              .from(SessionTable)
+              .where(and(eq(SessionTable.project_id, session.projectID), eq(SessionTable.parent_id, sessionID)))
+              .all(),
+          )
           for (const child of kids) {
-            yield* remove(child.id)
+            yield* remove(child.id as SessionID)
           }
           yield* unshare(sessionID).pipe(Effect.ignore)
           yield* Effect.sync(() => {
@@ -494,13 +515,20 @@ export namespace Session {
 
       const create = Effect.fn("Session.create")(function* (input?: {
         parentID?: SessionID
+        kind?: Info["kind"]
         title?: string
         permission?: Permission.Ruleset
         workspaceID?: WorkspaceID
       }) {
+        if (input?.kind === "sidekick" && !input?.parentID) throw new Error("Sidekick sessions require a parentID")
+        if (input?.parentID) {
+          const parent = yield* get(input.parentID)
+          if (parent.kind === "sidekick") throw new Error("Cannot create a child of a sidekick session")
+        }
         const directory = yield* InstanceState.directory
         return yield* createNext({
           parentID: input?.parentID,
+          kind: input?.kind,
           directory,
           title: input?.title,
           permission: input?.permission,
@@ -511,6 +539,7 @@ export namespace Session {
       const fork = Effect.fn("Session.fork")(function* (input: { sessionID: SessionID; messageID?: MessageID }) {
         const directory = yield* InstanceState.directory
         const original = yield* get(input.sessionID)
+        if (original.kind === "sidekick") throw new Error("Cannot fork a sidekick session")
         const title = getForkedTitle(original.title)
         const session = yield* createNext({
           directory,
@@ -689,6 +718,7 @@ export namespace Session {
     z
       .object({
         parentID: SessionID.zod.optional(),
+        kind: Info.shape.kind.optional(),
         title: z.string().optional(),
         permission: Info.shape.permission,
         workspaceID: WorkspaceID.zod.optional(),
@@ -743,6 +773,7 @@ export namespace Session {
     start?: number
     search?: string
     limit?: number
+    kind?: Info["kind"]
   }) {
     const project = Instance.project
     const conditions = [eq(SessionTable.project_id, project.id)]
@@ -762,6 +793,8 @@ export namespace Session {
     if (input?.search) {
       conditions.push(like(SessionTable.title, `%${input.search}%`))
     }
+    // default: exclude sidekick sessions from normal list
+    conditions.push(eq(SessionTable.kind, input?.kind ?? "default"))
 
     const limit = input?.limit ?? 100
 
@@ -789,6 +822,8 @@ export namespace Session {
     archived?: boolean
   }) {
     const conditions: SQL[] = []
+
+    conditions.push(eq(SessionTable.kind, "default"))
 
     if (input?.directory) {
       conditions.push(eq(SessionTable.directory, input.directory))

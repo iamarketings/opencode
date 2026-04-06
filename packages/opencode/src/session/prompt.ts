@@ -394,6 +394,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
         bypassAgentCheck: boolean
         messages: MessageV2.WithParts[]
       }) {
+        if (input.session.kind === "sidekick") return {}
         using _ = log.time("resolveTools")
         const tools: Record<string, AITool> = {}
 
@@ -1390,7 +1391,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
               }).pipe(Effect.ignore, Effect.forkIn(scope))
 
             const model = yield* getModel(lastUser.model.providerID, lastUser.model.modelID, sessionID)
-            const task = tasks.pop()
+            const task = session.kind === "sidekick" ? undefined : tasks.pop()
 
             if (task?.type === "subtask") {
               yield* handleSubtask({ task, model, lastUser, sessionID, session, msgs })
@@ -1410,6 +1411,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
             }
 
             if (
+              session.kind !== "sidekick" &&
               lastFinished &&
               lastFinished.summary !== true &&
               (yield* compaction.isOverflow({ tokens: lastFinished.tokens, model }))
@@ -1467,7 +1469,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                   messages: msgs,
                 })
 
-                if (lastUser.format?.type === "json_schema") {
+                if (lastUser.format?.type === "json_schema" && session.kind !== "sidekick") {
                   tools["StructuredOutput"] = createStructuredOutputTool({
                     schema: lastUser.format.schema,
                     onSuccess(output) {
@@ -1476,7 +1478,8 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                   })
                 }
 
-                if (step === 1) SessionSummary.summarize({ sessionID, messageID: lastUser.id })
+                if (step === 1 && session.kind !== "sidekick")
+                  SessionSummary.summarize({ sessionID, messageID: lastUser.id })
 
                 if (step > 1 && lastFinished) {
                   for (const m of msgs) {
@@ -1506,7 +1509,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                 ])
                 const system = [...env, ...(skills ? [skills] : []), ...instructions]
                 const format = lastUser.format ?? { type: "text" as const }
-                if (format.type === "json_schema") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
+                if (format.type === "json_schema" && session.kind !== "sidekick") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
                 const result = yield* handle.process({
                   user: lastUser,
                   agent,
@@ -1541,6 +1544,15 @@ NOTE: At any point in time through this workflow you should feel free to ask the
 
                 if (result === "stop") return "break" as const
                 if (result === "compact") {
+                  if (session.kind === "sidekick") {
+                    yield* bus.publish(Session.Event.Error, {
+                      sessionID,
+                      error: new NamedError.Unknown({
+                        message: "Sidekick context limit reached. Please reset the sidekick to continue.",
+                      }).toObject(),
+                    })
+                    return "break" as const
+                  }
                   yield* compaction.create({
                     sessionID,
                     agent: lastUser.agent,
@@ -1560,7 +1572,8 @@ NOTE: At any point in time through this workflow you should feel free to ask the
             continue
           }
 
-          yield* compaction.prune({ sessionID }).pipe(Effect.ignore, Effect.forkIn(scope))
+          if (session.kind !== "sidekick")
+            yield* compaction.prune({ sessionID }).pipe(Effect.ignore, Effect.forkIn(scope))
           return yield* lastAssistant(sessionID)
         },
       )
