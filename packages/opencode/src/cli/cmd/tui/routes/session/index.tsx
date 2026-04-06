@@ -81,6 +81,7 @@ import * as Model from "../../util/model"
 import { formatTranscript } from "../../util/transcript"
 import { UI } from "@/cli/ui.ts"
 import { useTuiConfig } from "../../context/tui-config"
+import { syncSession } from "./resume"
 import { getScrollAcceleration } from "../../util/scroll"
 import { TuiPluginRuntime } from "../../plugin"
 
@@ -113,6 +114,8 @@ export function Session() {
   const tuiConfig = useTuiConfig()
   const kv = useKV()
   const { theme } = useTheme()
+  const sdk = useSDK()
+  const toast = useToast()
   const promptRef = usePromptRef()
   const session = createMemo(() => sync.session.get(route.sessionID))
   const children = createMemo(() => {
@@ -173,24 +176,29 @@ export function Session() {
     }
   })
 
+  let resumed: string | undefined
   createEffect(async () => {
-    await sync.session
-      .sync(route.sessionID)
-      .then(() => {
-        if (scroll) scroll.scrollBy(100_000)
-      })
-      .catch((e) => {
+    const sessionID = route.sessionID
+    resumed = await syncSession({
+      sessionID,
+      resume: route.resume,
+      resumed,
+      sync: sync.session.sync,
+      resumeSession: sdk.client.session.resume,
+      onScroll: () => scroll?.scrollBy(100_000),
+      onResumeError: (err) => {
+        console.error(err)
+      },
+      onSyncError: (e) => {
         console.error(e)
         toast.show({
-          message: `Session not found: ${route.sessionID}`,
+          message: `Session not found: ${sessionID}`,
           variant: "error",
         })
-        return navigate({ type: "home" })
-      })
+      },
+      onMissing: () => navigate({ type: "home" }),
+    })
   })
-
-  const toast = useToast()
-  const sdk = useSDK()
 
   // Handle initial prompt from fork
   let seeded = false

@@ -16,11 +16,17 @@ import { SystemPrompt } from "./system"
 import { Flag } from "@/flag/flag"
 import { Permission } from "@/permission"
 import { Auth } from "@/auth"
+import { SessionID } from "./schema"
+import { SessionStart } from "./start"
 import { Installation } from "@/installation"
 
 export namespace LLM {
   const log = Log.create({ service: "llm" })
   export const OUTPUT_TOKEN_MAX = ProviderTransform.OUTPUT_TOKEN_MAX
+
+  function wrap(input: string[]) {
+    return ["<session-start-context>", ...input, "</session-start-context>"].join("\n\n")
+  }
 
   export type StreamInput = {
     user: MessageV2.User
@@ -98,14 +104,20 @@ export namespace LLM {
     ])
     // TODO: move this to a proper hook
     const isOpenaiOauth = provider.id === "openai" && auth?.type === "oauth"
+    const sessionID = SessionID.make(input.sessionID)
 
     const system: string[] = []
+    // Read one-shot session-start context without clearing it yet. We only
+    // consume the matching pending prefix after the provider stream is created
+    // so transient setup failures keep the context available for retry.
+    const pending = await SessionStart.pending(sessionID)
     system.push(
       [
         // use agent prompt otherwise provider prompt
         ...(input.agent.prompt ? [input.agent.prompt] : SystemPrompt.provider(input.model)),
         // any custom prompt passed into this call
         ...input.system,
+        ...(pending.length > 0 ? [wrap(pending)] : []),
         // any custom prompt from last user message
         ...(input.user.system ? [input.user.system] : []),
       ]
@@ -253,7 +265,7 @@ export namespace LLM {
       }
     }
 
-    return streamText({
+    const result = streamText({
       onError(error) {
         l.error("stream error", {
           error,
@@ -330,6 +342,8 @@ export namespace LLM {
         },
       },
     })
+    await SessionStart.consume(sessionID, pending)
+    return result
   }
 
   function resolveTools(input: Pick<StreamInput, "tools" | "agent" | "permission" | "user">) {
