@@ -60,7 +60,7 @@ IMPORTANT:
 - Complete all necessary research and tool calls BEFORE calling this tool
 - This tool provides your final answer - no further actions are taken after calling it`
 
-const STRUCTURED_OUTPUT_SYSTEM_PROMPT = `IMPORTANT: The user has requested structured output. You MUST use the StructuredOutput tool to provide your final response. Do NOT respond with plain text - you MUST call the StructuredOutput tool with your answer formatted according to the schema.`
+export const STRUCTURED_OUTPUT_SYSTEM_PROMPT = `IMPORTANT: The user has requested structured output. You MUST use the StructuredOutput tool to provide your final response. Do NOT respond with plain text - you MUST call the StructuredOutput tool with your answer formatted according to the schema.`
 
 export namespace SessionPrompt {
   const log = Log.create({ service: "session.prompt" })
@@ -73,6 +73,20 @@ export namespace SessionPrompt {
     readonly shell: (input: ShellInput) => Effect.Effect<MessageV2.WithParts>
     readonly command: (input: CommandInput) => Effect.Effect<MessageV2.WithParts>
     readonly resolvePromptParts: (template: string) => Effect.Effect<PromptInput["parts"]>
+    readonly insertReminders: (input: {
+      messages: MessageV2.WithParts[]
+      agent: Agent.Info
+      session: Session.Info
+    }) => Effect.Effect<MessageV2.WithParts[]>
+    readonly resolveTools: (input: {
+      agent: Agent.Info
+      model: Provider.Model
+      session: Session.Info
+      tools?: Record<string, boolean>
+      processor: Pick<SessionProcessor.Handle, "message" | "partFromToolCall">
+      bypassAgentCheck: boolean
+      messages: MessageV2.WithParts[]
+    }) => Effect.Effect<Record<string, AITool>>
   }
 
   export class Service extends ServiceMap.Service<Service, Interface>()("@opencode/SessionPrompt") {}
@@ -1707,6 +1721,8 @@ NOTE: At any point in time through this workflow you should feel free to ask the
         shell,
         command,
         resolvePromptParts,
+        insertReminders,
+        resolveTools,
       })
     }),
   )
@@ -1735,7 +1751,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       ),
     ),
   )
-  const { runPromise } = makeRuntime(Service, defaultLayer)
+  const { runPromise } = makeRuntime(Service, defaultLayer as Layer.Layer<Service, never, never>)
 
   export async function assertNotBusy(sessionID: SessionID) {
     return runPromise((svc) => svc.assertNotBusy(SessionID.zod.parse(sessionID)))
@@ -1826,6 +1842,26 @@ NOTE: At any point in time through this workflow you should feel free to ask the
 
   export async function loop(input: z.infer<typeof LoopInput>) {
     return runPromise((svc) => svc.loop(LoopInput.parse(input)))
+  }
+
+  export async function insertReminders(input: {
+    messages: MessageV2.WithParts[]
+    agent: Agent.Info
+    session: Session.Info
+  }) {
+    return runPromise((svc) => svc.insertReminders(input))
+  }
+
+  export async function resolveTools(input: {
+    agent: Agent.Info
+    model: Provider.Model
+    session: Session.Info
+    tools?: Record<string, boolean>
+    processor: Pick<SessionProcessor.Handle, "message" | "partFromToolCall">
+    bypassAgentCheck: boolean
+    messages: MessageV2.WithParts[]
+  }) {
+    return runPromise((svc) => svc.resolveTools(input))
   }
 
   export const ShellInput = z.object({

@@ -18,6 +18,7 @@ import { SessionStatus } from "./status"
 import { SessionSummary } from "./summary"
 import type { Provider } from "@/provider/provider"
 import { Question } from "@/question"
+import { makeRuntime } from "@/effect/run-service"
 
 export namespace SessionProcessor {
   const DOOM_LOOP_THRESHOLD = 3
@@ -520,4 +521,14 @@ export namespace SessionProcessor {
       ),
     ),
   )
+
+  const { runPromise } = makeRuntime(Service, defaultLayer as Layer.Layer<Service, never, never>)
+
+  export async function create(input: {
+    assistantMessage: MessageV2.Assistant
+    sessionID: SessionID
+    model: Provider.Model
+  }) {
+    return runPromise((svc) => svc.create(input))
+  }
 }

@@ -16,7 +16,9 @@ import { Snapshot } from "@/snapshot"
 import { Log } from "../../util/log"
 import { Permission } from "@/permission"
 import { PermissionID } from "@/permission/schema"
+import { Provider } from "@/provider/provider"
 import { ModelID, ProviderID } from "@/provider/schema"
+import { ContextDump } from "@/session/dump"
 import { errors } from "../error"
 import { lazy } from "../../util/lazy"
 import { Bus } from "../../bus"
@@ -543,6 +545,65 @@ export const SessionRoutes = lazy(() =>
         })
         await SessionPrompt.loop({ sessionID })
         return c.json(true)
+      },
+    )
+    .post(
+      "/:sessionID/dump-context",
+      describeRoute({
+        summary: "Dump inference context",
+        description: "Dump the full inference context for debugging, including system prompt, messages, tools, and provider options.",
+        operationId: "session.dump_context",
+        responses: {
+          200: {
+            description: "Context dump file path",
+            content: {
+              "application/json": {
+                schema: resolver(z.object({ path: z.string() })),
+              },
+            },
+          },
+          ...errors(400, 404),
+        },
+      }),
+      validator(
+        "param",
+        z.object({
+          sessionID: SessionID.zod,
+        }),
+      ),
+      validator(
+        "json",
+        z.object({
+          providerID: ProviderID.zod,
+          modelID: ModelID.zod,
+          format: z.enum(["text", "json"]).optional().default("text"),
+        }),
+      ),
+      async (c) => {
+        const sessionID = c.req.valid("param").sessionID
+        const body = c.req.valid("json")
+        const model = await Provider.getModel(body.providerID, body.modelID)
+        const msgs = await Session.messages({ sessionID })
+        let name = await Agent.defaultAgent()
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          const msg = msgs[i]
+          if (msg.info.role !== "user") continue
+          name = msg.info.agent || name
+          break
+        }
+        const agent = await Agent.get(name)
+        if (!agent) throw new Error(`Agent not found: ${name}`)
+        const content = await ContextDump.assemble({
+          sessionID,
+          model,
+          agent,
+        })
+        const file = await ContextDump.write({
+          sessionID,
+          content,
+          format: body.format,
+        })
+        return c.json({ path: file })
       },
     )
     .get(
