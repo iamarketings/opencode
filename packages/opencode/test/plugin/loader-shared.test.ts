@@ -14,7 +14,7 @@ const { readPackageThemes } = await import("../../src/plugin/shared")
 const { Instance } = await import("../../src/project/instance")
 const { Npm } = await import("../../src/npm")
 const { Bus } = await import("../../src/bus")
-const { Session } = await import("../../src/session")
+
 
 afterAll(() => {
   if (disableDefault === undefined) {
@@ -42,14 +42,8 @@ async function errs(dir: string) {
     directory: dir,
     fn: async () => {
       const errors: string[] = []
-      const off = Bus.subscribe(Session.Event.Error, (evt) => {
-        const error = evt.properties.error
-        if (!error || typeof error !== "object") return
-        if (!("data" in error)) return
-        if (!error.data || typeof error.data !== "object") return
-        if (!("message" in error.data)) return
-        if (typeof error.data.message !== "string") return
-        errors.push(error.data.message)
+      const off = Bus.subscribe(Plugin.Event.Error, (evt) => {
+        errors.push(evt.properties.message)
       })
       await Plugin.list()
       off()
@@ -588,7 +582,7 @@ describe("plugin.loader.shared", () => {
     }
   })
 
-  test("publishes session.error when install fails", async () => {
+  test("publishes plugin.error when install fails", async () => {
     await using tmp = await tmpdir({
       init: async (dir) => {
         await Bun.write(path.join(dir, "opencode.json"), JSON.stringify({ plugin: ["broken-plugin@9.9.9"] }, null, 2))
@@ -608,7 +602,7 @@ describe("plugin.loader.shared", () => {
     }
   })
 
-  test("publishes session.error when plugin init throws", async () => {
+  test("publishes plugin.error when plugin init throws", async () => {
     await using tmp = await tmpdir({
       init: async (dir) => {
         const file = pathToFileURL(path.join(dir, "throws.ts")).href
@@ -636,7 +630,7 @@ describe("plugin.loader.shared", () => {
     expect(errors.some((x) => x.includes(`Failed to load plugin ${tmp.extra.file}: explode`))).toBe(true)
   })
 
-  test("publishes session.error when plugin module has invalid export", async () => {
+  test("publishes plugin.error when plugin module has invalid export", async () => {
     await using tmp = await tmpdir({
       init: async (dir) => {
         const file = pathToFileURL(path.join(dir, "invalid.ts")).href
@@ -656,7 +650,7 @@ describe("plugin.loader.shared", () => {
     expect(errors.some((x) => x.includes(`Failed to load plugin ${tmp.extra.file}`))).toBe(true)
   })
 
-  test("publishes session.error when plugin import fails", async () => {
+  test("publishes plugin.error when plugin import fails", async () => {
     await using tmp = await tmpdir({
       init: async (dir) => {
         const missing = pathToFileURL(path.join(dir, "missing-plugin.ts")).href
