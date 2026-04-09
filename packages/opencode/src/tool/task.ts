@@ -55,6 +55,8 @@ export const TaskTool = Tool.defineEffect(
 
       const canTask = next.permission.some((rule) => rule.permission === id)
       const canTodo = next.permission.some((rule) => rule.permission === "todowrite")
+      const canPlanExit = next.permission.some((rule) => rule.permission === "plan_exit")
+      const canPlanEnter = next.permission.some((rule) => rule.permission === "plan_enter")
 
       const taskID = params.task_id
       const session = taskID
@@ -75,6 +77,24 @@ export const TaskTool = Tool.defineEffect(
                 : [
                     {
                       permission: "todowrite" as const,
+                      pattern: "*" as const,
+                      action: "deny" as const,
+                    },
+                  ]),
+              ...(canPlanExit
+                ? []
+                : [
+                    {
+                      permission: "plan_exit" as const,
+                      pattern: "*" as const,
+                      action: "deny" as const,
+                    },
+                  ]),
+              ...(canPlanEnter
+                ? []
+                : [
+                    {
+                      permission: "plan_enter" as const,
                       pattern: "*" as const,
                       action: "deny" as const,
                     },
@@ -137,6 +157,8 @@ export const TaskTool = Tool.defineEffect(
                 agent: next.name,
                 tools: {
                   ...(canTodo ? {} : { todowrite: false }),
+                  plan_exit: false,
+                  plan_enter: false,
                   ...(canTask ? {} : { task: false }),
                   ...Object.fromEntries((cfg.experimental?.primary_tools ?? []).map((item) => [item, false])),
                 },
