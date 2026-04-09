@@ -34,6 +34,7 @@ export interface Settings {
     fontSize: number
     mono: string
     sans: string
+    agentProgressIndicator: "border" | "bar"
   }
   keybinds: Record<string, string>
   permissions: {
@@ -100,6 +101,7 @@ const defaultSettings: Settings = {
     fontSize: 14,
     mono: "",
     sans: "",
+    agentProgressIndicator: "bar",
   },
   keybinds: {},
   permissions: {
@@ -202,6 +204,13 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         uiFont: withFallback(() => store.appearance?.sans, defaultSettings.appearance.sans),
         setUIFont(value: string) {
           setStore("appearance", "sans", value.trim() ? value : "")
+        },
+        agentProgressIndicator: withFallback(
+          () => store.appearance?.agentProgressIndicator,
+          defaultSettings.appearance.agentProgressIndicator,
+        ),
+        setAgentProgressIndicator(value: "border" | "bar") {
+          setStore("appearance", "agentProgressIndicator", value)
         },
       },
       keybinds: {

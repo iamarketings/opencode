@@ -56,6 +56,7 @@ import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { messageAgentColor, agentColor } from "@/utils/agent"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { ImagePreview } from "@opencode-ai/ui/image-preview"
+import { useSettings } from "@/context/settings"
 
 interface PromptInputProps {
   class?: string
@@ -114,6 +115,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const permission = usePermission()
   const language = useLanguage()
   const platform = usePlatform()
+  const settings = useSettings()
   const { params, tabs, view } = useSessionLayout()
   let editorRef!: HTMLDivElement
   let fileInputRef: HTMLInputElement | undefined
@@ -1294,7 +1296,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           "group/prompt-input": true,
           "border-icon-info-active border-dashed": store.draggingType !== null,
           [props.class ?? ""]: !!props.class,
-          "glowing-border": working(),
+          "glowing-border": working() && settings.appearance.agentProgressIndicator() === "border",
         }}
         style={{
           "--clr-1": tint() ?? "var(--icon-agent-build-base)",
@@ -1302,7 +1304,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           "--clr-3": tint() ?? "var(--icon-agent-build-base)",
           "--clr-4": tint() ?? "var(--syntax-info)",
           "--clr-5": tint() ?? "var(--icon-agent-build-base)",
-          overflow: working() ? "visible" : undefined,
+          overflow: working() && settings.appearance.agentProgressIndicator() === "border" ? "visible" : undefined,
         }}
       >
         <PromptDragOverlay
