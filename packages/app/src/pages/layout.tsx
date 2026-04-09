@@ -2333,6 +2333,11 @@ export default function Layout(props: ParentProps) {
       mobile={mobile}
       opened={() => layout.sidebar.opened()}
       aimMove={aim.move}
+      onRailEnter={() => {
+        const project = currentProject()
+        if (!project) return
+        setState("hoverProject", project.worktree)
+      }}
       projects={projects}
       renderProject={(project) => (
         <SortableProject ctx={projectSidebarCtx} project={project} sortNow={sortNow} mobile={mobile} />
