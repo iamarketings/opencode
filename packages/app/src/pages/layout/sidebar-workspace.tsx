@@ -166,7 +166,13 @@ const WorkspaceActions = (props: {
     <DropdownMenu
       modal={!props.sidebarHovering()}
       open={props.menuOpen()}
-      onOpenChange={(open) => props.setMenuOpen(open)}
+      onOpenChange={(open) => {
+        props.setMenuOpen(open)
+        if (open) return
+        if (!props.pendingRename()) return
+        props.setPendingRename(false)
+        props.openEditor(`workspace:${props.directory}`, props.workspaceValue())
+      }}
     >
       <Tooltip value={props.language.t("common.moreOptions")} placement="top">
         <DropdownMenu.Trigger
@@ -180,14 +186,7 @@ const WorkspaceActions = (props: {
         />
       </Tooltip>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          onCloseAutoFocus={(event) => {
-            if (!props.pendingRename()) return
-            event.preventDefault()
-            props.setPendingRename(false)
-            props.openEditor(`workspace:${props.directory}`, props.workspaceValue())
-          }}
-        >
+        <DropdownMenu.Content>
           <DropdownMenu.Item
             disabled={props.local()}
             onSelect={() => {
