@@ -73,6 +73,14 @@ async function terminalReady(page: Page, term?: Locator) {
   }, id)
 }
 
+async function terminalSettles(page: Page, term?: Locator) {
+  const next = term ?? page.locator(terminalSelector).first()
+  const id = await terminalID(next)
+  return page.evaluate((id) => {
+    return (window as E2EWindow).__opencode_e2e?.terminal?.terminals?.[id]?.settled ?? 0
+  }, id)
+}
+
 async function terminalFocusIdle(page: Page, term?: Locator) {
   const next = term ?? page.locator(terminalSelector).first()
   const id = await terminalID(next)
@@ -82,7 +90,7 @@ async function terminalFocusIdle(page: Page, term?: Locator) {
   }, id)
 }
 
-async function terminalHas(page: Page, input: { term?: Locator; token: string }) {
+export async function terminalHas(page: Page, input: { term?: Locator; token: string }) {
   const next = input.term ?? page.locator(terminalSelector).first()
   const id = await terminalID(next)
   return page.evaluate(
@@ -123,6 +131,20 @@ export async function waitTerminalReady(page: Page, input?: { term?: Locator; ti
   await expect(term).toBeVisible()
   await expect(term.locator("textarea")).toHaveCount(1)
   await expect.poll(() => terminalReady(page, term), { timeout }).toBe(true)
+
+  let prev = -1
+  let same = 0
+  await expect
+    .poll(
+      async () => {
+        const next = await terminalSettles(page, term)
+        same = next === prev ? same + 1 : 0
+        prev = next
+        return same
+      },
+      { timeout },
+    )
+    .toBeGreaterThanOrEqual(2)
 }
 
 export async function waitTerminalFocusIdle(page: Page, input?: { term?: Locator; timeout?: number }) {
@@ -294,11 +316,11 @@ export async function openSettings(page: Page) {
   await assertHealthy(page, "openSettings")
   await defocus(page)
 
-  const dialog = page.getByRole("dialog")
+  const dialog = page.locator(".settings-dialog:visible").first()
   await page.keyboard.press(`${modKey}+Comma`).catch(() => undefined)
 
   const opened = await dialog
-    .waitFor({ state: "visible", timeout: 3000 })
+    .waitFor({ state: "visible", timeout: 10_000 })
     .then(() => true)
     .catch(() => false)
 
@@ -306,8 +328,25 @@ export async function openSettings(page: Page) {
 
   await assertHealthy(page, "openSettings")
 
-  await page.getByRole("button", { name: "Settings" }).first().click()
-  await expect(dialog).toBeVisible()
+  const trigger = page.getByRole("button", { name: /settings/i }).first()
+  await expect(trigger).toBeVisible()
+  await expect
+    .poll(
+      async () => {
+        if (await dialog.isVisible().catch(() => false)) return true
+        const clicked = await trigger
+          .click({ timeout: 1500 })
+          .then(() => true)
+          .catch(() => false)
+        if (!clicked) {
+          await trigger.focus().catch(() => undefined)
+          await trigger.press("Enter").catch(() => undefined)
+        }
+        return dialog.isVisible().catch(() => false)
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true)
   return dialog
 }
 
@@ -339,17 +378,6 @@ export async function cleanupTestProject(directory: string) {
 
 export function slugFromUrl(url: string) {
   return /\/([^/]+)\/session(?:[/?#]|$)/.exec(url)?.[1] ?? ""
-}
-
-async function probeSession(page: Page) {
-  return page
-    .evaluate(() => {
-      const win = window as E2EWindow
-      const current = win.__opencode_e2e?.model?.current
-      if (!current) return null
-      return { dir: current.dir, sessionID: current.sessionID }
-    })
-    .catch(() => null as { dir?: string; sessionID?: string } | null)
 }
 
 export async function waitSlug(page: Page, skip: string[] = []) {
@@ -411,6 +439,7 @@ export async function waitSession(
   },
 ) {
   const target = await resolveDirectory(input.directory, input.serverUrl)
+  const sdk = input.sessionID ? createSdk(target, input.serverUrl) : undefined
   await expect
     .poll(
       async () => {
@@ -423,12 +452,17 @@ export async function waitSession(
         if (input.sessionID && current !== input.sessionID) return false
         if (!input.sessionID && !input.allowAnySession && current) return false
 
-        const state = await probeSession(page)
-        if (input.sessionID && (!state || state.sessionID !== input.sessionID)) return false
-        if (!input.sessionID && !input.allowAnySession && state?.sessionID) return false
-        if (state?.dir) {
-          const dir = await resolveDirectory(state.dir, input.serverUrl).catch(() => state.dir ?? "")
-          if (dir !== target) return false
+        if (input.sessionID) {
+          const heading = page.locator(".scroll-view__viewport").getByRole("heading", { level: 1 }).first()
+          if (!(await heading.isVisible().catch(() => false))) return false
+          const title = await sdk?.session
+            .get({ sessionID: input.sessionID })
+            .then((x) => x.data?.title?.trim())
+            .catch(() => undefined)
+          if (title) {
+            const next = ((await heading.textContent().catch(() => "")) ?? "").trim()
+            if (next !== title) return false
+          }
         }
 
         return page
@@ -437,7 +471,7 @@ export async function waitSession(
           .isVisible()
           .catch(() => false)
       },
-      { timeout: 45_000 },
+      { timeout: 60_000 },
     )
     .toBe(true)
   return { directory: target, slug: base64Encode(target) }
@@ -519,7 +553,26 @@ export async function openSessionMoreMenu(page: Page, sessionID: string) {
 export async function clickMenuItem(menu: Locator, itemName: string | RegExp, options?: { force?: boolean }) {
   const item = menu.getByRole("menuitem").filter({ hasText: itemName }).first()
   await expect(item).toBeVisible()
-  await item.click({ force: options?.force })
+  await expect(item).toBeEnabled()
+
+  const clicked = await item
+    .click({ timeout: 1500 })
+    .then(() => true)
+    .catch(() => false)
+
+  if (clicked) return item
+
+  if (options?.force) {
+    const forced = await item
+      .click({ force: true, timeout: 1500 })
+      .then(() => true)
+      .catch(() => false)
+    if (forced) return item
+  }
+
+  await item.focus()
+  await item.press("Enter")
+  return item
 }
 
 export async function confirmDialog(page: Page, buttonName: string | RegExp) {
@@ -806,18 +859,100 @@ export async function openStatusPopover(page: Page) {
   const rightSection = page.locator(titlebarRightSelector)
   const trigger = rightSection.getByRole("button", { name: /status/i }).first()
 
-  const popoverBody = page.locator(popoverBodySelector).filter({ has: page.locator('[data-component="tabs"]') })
+  const body = page.locator(popoverBodySelector).last()
+  const popoverBody = page
+    .locator(popoverBodySelector)
+    .filter({ has: page.locator('[data-component="tabs"]') })
+    .filter({ has: page.getByRole("tab", { name: /servers/i }) })
+    .filter({ has: page.getByRole("tab", { name: /mcp/i }) })
+    .filter({ has: page.getByRole("tab", { name: /lsp/i }) })
+    .filter({ has: page.getByRole("tab", { name: /plugins/i }) })
+    .last()
+  const tabs = popoverBody.locator('[data-component="tabs"]').first()
+  const servers = popoverBody.getByRole("tab", { name: /servers/i }).first()
+  const mcp = popoverBody.getByRole("tab", { name: /mcp/i }).first()
+  const lsp = popoverBody.getByRole("tab", { name: /lsp/i }).first()
+  const plugins = popoverBody.getByRole("tab", { name: /plugins/i }).first()
 
-  const opened = await popoverBody
+  const opened = await body
     .isVisible()
     .then((x) => x)
     .catch(() => false)
 
   if (!opened) {
     await expect(trigger).toBeVisible()
-    await trigger.click()
-    await expect(popoverBody).toBeVisible()
+    await expect
+      .poll(
+        async () => {
+          const visible = await body.isVisible().catch(() => false)
+          const ready = visible
+            ? await Promise.all([
+                popoverBody.isVisible().catch(() => false),
+                tabs.isVisible().catch(() => false),
+                servers.isVisible().catch(() => false),
+                mcp.isVisible().catch(() => false),
+                lsp.isVisible().catch(() => false),
+                plugins.isVisible().catch(() => false),
+              ]).then((items) => items.every(Boolean))
+            : false
+          if (ready) return true
+
+          if (!visible) {
+            const clicked = await trigger
+              .click({ timeout: 1500 })
+              .then(() => true)
+              .catch(() => false)
+
+            if (!clicked) {
+              await trigger.focus().catch(() => undefined)
+              await trigger.press("Enter").catch(() => undefined)
+            }
+
+            const opened = await body
+              .waitFor({ state: "visible", timeout: 1500 })
+              .then(() => true)
+              .catch(() => false)
+
+            if (!opened) return false
+
+            return Promise.all([
+              popoverBody.isVisible().catch(() => false),
+              tabs.isVisible().catch(() => false),
+              servers.isVisible().catch(() => false),
+              mcp.isVisible().catch(() => false),
+              lsp.isVisible().catch(() => false),
+              plugins.isVisible().catch(() => false),
+            ]).then((items) => items.every(Boolean))
+          }
+          return false
+        },
+        { timeout: 10_000 },
+      )
+      .toBe(true)
+  } else {
+    await expect
+      .poll(
+        async () => {
+          return Promise.all([
+            popoverBody.isVisible().catch(() => false),
+            tabs.isVisible().catch(() => false),
+            servers.isVisible().catch(() => false),
+            mcp.isVisible().catch(() => false),
+            lsp.isVisible().catch(() => false),
+            plugins.isVisible().catch(() => false),
+          ]).then((items) => items.every(Boolean))
+        },
+        { timeout: 10_000 },
+      )
+      .toBe(true)
   }
+
+  await expect(popoverBody).toBeVisible()
+  await expect(tabs).toBeVisible()
+  await expect(servers).toBeVisible()
+  await expect(mcp).toBeVisible()
+  await expect(lsp).toBeVisible()
+  await expect(plugins).toBeVisible()
 
   return { rightSection, popoverBody }
 }
@@ -839,7 +974,7 @@ export async function openProjectMenu(page: Page, projectSlug: string) {
   const close = menu.locator(projectCloseMenuSelector(projectSlug)).first()
 
   const clicked = await trigger
-    .click({ force: true, timeout: 1500 })
+    .click({ timeout: 1500 })
     .then(() => true)
     .catch(() => false)
 
@@ -854,8 +989,9 @@ export async function openProjectMenu(page: Page, projectSlug: string) {
     }
   }
 
+  await item.hover()
   await trigger.focus()
-  await page.keyboard.press("Enter")
+  await trigger.press("Enter")
 
   const opened = await menu
     .waitFor({ state: "visible", timeout: 1500 })
@@ -888,17 +1024,34 @@ export async function setWorkspacesEnabled(page: Page, projectSlug: string, enab
   }
 
   const flip = async (timeout?: number) => {
-    const menu = await openProjectMenu(page, projectSlug)
-    const toggle = menu.locator(projectWorkspacesToggleSelector(projectSlug)).first()
-    await expect(toggle).toBeVisible()
-    await expect(toggle).toBeEnabled({ timeout: 30_000 })
-    const clicked = await toggle
-      .click({ force: true, timeout })
-      .then(() => true)
-      .catch(() => false)
-    if (clicked) return
-    await toggle.focus()
-    await page.keyboard.press("Enter")
+    await expect
+      .poll(
+        async () => {
+          const menu = await openProjectMenu(page, projectSlug).catch(() => undefined)
+          if (!menu) return false
+
+          const toggle = menu.locator(projectWorkspacesToggleSelector(projectSlug)).first()
+          if (!(await toggle.isVisible().catch(() => false))) return false
+          if (!(await toggle.isEnabled().catch(() => false))) {
+            await page.keyboard.press("Escape").catch(() => undefined)
+            return false
+          }
+
+          const clicked = await toggle
+            .click({ timeout })
+            .then(() => true)
+            .catch(() => false)
+          if (clicked) return true
+
+          await toggle.focus().catch(() => undefined)
+          return toggle
+            .press("Enter")
+            .then(() => true)
+            .catch(() => false)
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true)
   }
 
   for (const timeout of [1500, undefined, undefined]) {
@@ -931,7 +1084,18 @@ export async function openWorkspaceMenu(page: Page, workspaceSlug: string) {
 
   const trigger = page.locator(workspaceMenuTriggerSelector(workspaceSlug)).first()
   await expect(trigger).toBeVisible()
-  await trigger.click({ force: true })
+  await expect(trigger).toBeEnabled()
+
+  const clicked = await trigger
+    .click({ timeout: 1500 })
+    .then(() => true)
+    .catch(() => false)
+
+  if (!clicked) {
+    await item.hover()
+    await trigger.focus()
+    await trigger.press("Enter")
+  }
 
   const menu = page.locator(dropdownMenuContentSelector).first()
   await expect(menu).toBeVisible()

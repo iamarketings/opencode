@@ -25,7 +25,7 @@ async function freePort() {
 }
 
 async function waitForHealth(url: string) {
-  const timeout = Date.now() + 120_000
+  const timeout = Date.now() + 60_000
   const errors: string[] = []
   while (Date.now() < timeout) {
     const result = await fetch(url)
@@ -63,6 +63,7 @@ const serverEnv = {
   OPENCODE_DISABLE_LSP_DOWNLOAD: "true",
   OPENCODE_DISABLE_DEFAULT_PLUGINS: "true",
   OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER: "true",
+  OPENCODE_E2E_LOG_CLEANUP: "1",
   OPENCODE_TEST_HOME: path.join(sandbox, "home"),
   XDG_DATA_HOME: path.join(sandbox, "share"),
   XDG_CACHE_HOME: path.join(sandbox, "cache"),
@@ -91,6 +92,72 @@ let server: { stop: (close?: boolean) => Promise<void> | void } | undefined
 let inst: { Instance: { disposeAll: () => Promise<void> | void } } | undefined
 let cleaned = false
 
+const time = {
+  cleanup: 30_000,
+  health: 60_000,
+  run: 25 * 60_000,
+  seed: 60_000,
+  server: 30_000,
+  spawn: 30_000,
+} as const
+
+const phase = async <T>(name: string, timeout: number, fn: () => Promise<T> | T) => {
+  const start = Date.now()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  console.error(`e2e-local cleanup start: ${name} timeout=${timeout}ms`)
+  return Promise.race([
+    Promise.resolve().then(fn),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Timed out after ${timeout}ms: cleanup ${name}`)), timeout)
+    }),
+  ])
+    .then(
+      (value) => {
+        console.error(`e2e-local cleanup done: ${name} (${Date.now() - start}ms)`)
+        return value
+      },
+      (err) => {
+        console.error(`e2e-local cleanup failed: ${name} (${Date.now() - start}ms)`)
+        console.error(err)
+        throw err
+      },
+    )
+    .finally(() => {
+      if (timer) clearTimeout(timer)
+    })
+}
+
+const step = async <T>(name: string, timeout: number, fn: () => Promise<T> | T) => {
+  const start = Date.now()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  console.error(`e2e-local start: ${name} timeout=${timeout}ms`)
+  return Promise.race([
+    Promise.resolve().then(fn),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Timed out after ${timeout}ms: ${name}`)), timeout)
+    }),
+  ])
+    .then(
+      (value) => {
+        console.error(`e2e-local done: ${name} (${Date.now() - start}ms)`)
+        return value
+      },
+      (err) => {
+        console.error(`e2e-local failed: ${name} (${Date.now() - start}ms)`)
+        console.error(err)
+        throw err
+      },
+    )
+    .finally(() => {
+      if (timer) clearTimeout(timer)
+    })
+}
+
+const db = async (name: string) => {
+  const mod = await import("../../opencode/src/storage/db")
+  console.error(`e2e-local db ${name}: loaded=${mod.Database.loaded() ? 1 : 0} path=${mod.Database.Path}`)
+}
+
 const cleanup = async () => {
   if (cleaned) return
   cleaned = true
@@ -98,12 +165,25 @@ const cleanup = async () => {
   if (seed && seed.exitCode === null) seed.kill("SIGTERM")
   if (runner && runner.exitCode === null) runner.kill("SIGTERM")
 
-  const jobs = [
-    inst?.Instance.disposeAll(),
-    typeof server?.stop === "function" ? server.stop() : undefined,
-    keepSandbox ? undefined : fs.rm(sandbox, { recursive: true, force: true }),
-  ].filter(Boolean)
-  await Promise.allSettled(jobs)
+  await db("before instances")
+
+  await phase("instances", time.cleanup, async () => {
+    await inst?.Instance.disposeAll()
+  }).catch(() => undefined)
+
+  await db("after instances")
+
+  await phase("server", time.cleanup, async () => {
+    if (typeof server?.stop !== "function") return
+    await server.stop(true)
+  }).catch(() => undefined)
+
+  await db("after server")
+
+  await phase("sandbox", time.cleanup, async () => {
+    if (keepSandbox) return
+    await fs.rm(sandbox, { recursive: true, force: true })
+  }).catch(() => undefined)
 }
 
 const shutdown = (code: number, reason: string) => {
@@ -132,14 +212,19 @@ process.once("unhandledRejection", (error) => {
 let code = 1
 
 try {
-  seed = Bun.spawn(["bun", "script/seed-e2e.ts"], {
-    cwd: opencodeDir,
-    env: serverEnv,
-    stdout: "inherit",
-    stderr: "inherit",
+  console.error(`e2e-local bootstrap: sandbox=${sandbox} server=${serverPort} web=${webPort}`)
+
+  let seedExit = 1
+  await step("seed", time.seed, async () => {
+    seed = Bun.spawn(["bun", "script/seed-e2e.ts"], {
+      cwd: opencodeDir,
+      env: serverEnv,
+      stdout: "inherit",
+      stderr: "inherit",
+    })
+    seedExit = await seed.exited
   })
 
-  const seedExit = await seed.exited
   if (seedExit !== 0) {
     code = seedExit
   } else {
@@ -148,27 +233,39 @@ try {
     process.env.OPENCODE = "1"
     process.env.OPENCODE_PID = String(process.pid)
 
-    const log = await import("../../opencode/src/util/log")
-    const install = await import("../../opencode/src/installation")
-    await log.Log.init({
-      print: true,
-      dev: install.Installation.isLocal(),
-      level: "WARN",
+    await step("server boot", time.server, async () => {
+      const log = await import("../../opencode/src/util/log")
+      const install = await import("../../opencode/src/installation")
+      await log.Log.init({
+        print: true,
+        dev: install.Installation.isLocal(),
+        level: "WARN",
+      })
+
+      const servermod = await import("../../opencode/src/server/server")
+      inst = await import("../../opencode/src/project/instance")
+      server = await servermod.Server.listen({ port: serverPort, hostname: "127.0.0.1" })
+      console.log(`opencode server listening on http://127.0.0.1:${serverPort}`)
     })
 
-    const servermod = await import("../../opencode/src/server/server")
-    inst = await import("../../opencode/src/project/instance")
-    server = await servermod.Server.listen({ port: serverPort, hostname: "127.0.0.1" })
-    console.log(`opencode server listening on http://127.0.0.1:${serverPort}`)
+    await step(`server health http://127.0.0.1:${serverPort}/global/health`, time.health, () =>
+      waitForHealth(`http://127.0.0.1:${serverPort}/global/health`),
+    )
 
-    await waitForHealth(`http://127.0.0.1:${serverPort}/global/health`)
-    runner = Bun.spawn(["bun", "test:e2e", ...extraArgs], {
-      cwd: appDir,
-      env: runnerEnv,
-      stdout: "inherit",
-      stderr: "inherit",
+    await step("playwright spawn", time.spawn, async () => {
+      runner = Bun.spawn(["bun", "test:e2e", ...extraArgs], {
+        cwd: appDir,
+        env: runnerEnv,
+        stdout: "inherit",
+        stderr: "inherit",
+      })
+      console.error(`e2e-local runner pid: ${runner.pid}`)
     })
-    code = await runner.exited
+
+    await step("playwright run", time.run, async () => {
+      if (!runner) throw new Error("Playwright runner did not start")
+      code = await runner.exited
+    })
   }
 } catch (error) {
   console.error(error)

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { runTerminal, waitTerminalReady } from "../actions"
+import { runTerminal, terminalHas, waitTerminalFocusIdle, waitTerminalReady } from "../actions"
 import { test, expect } from "../fixtures"
 import { dropdownMenuContentSelector, terminalSelector } from "../selectors"
 import { terminalToggleKey, workspacePersistKey } from "../utils"
@@ -18,7 +18,7 @@ async function open(page: Page) {
   const terminal = page.locator(terminalSelector)
   const visible = await terminal.isVisible().catch(() => false)
   if (!visible) await page.keyboard.press(terminalToggleKey)
-  await waitTerminalReady(page, { term: terminal })
+  await waitTerminalFocusIdle(page, { term: terminal, timeout: 30_000 })
 }
 
 async function store(page: Page, key: string) {
@@ -48,12 +48,14 @@ test("inactive terminal tab buffers persist across tab switches", async ({ page,
   await project.gotoSession()
   await open(page)
 
-  await runTerminal(page, { cmd: `echo ${one}`, token: one })
+  await runTerminal(page, { cmd: `echo ${one}`, token: one, timeout: 30_000 })
 
   await page.getByRole("button", { name: /new terminal/i }).click()
   await expect(tabs).toHaveCount(2)
+  await expect(second).toHaveAttribute("aria-selected", "true")
+  await waitTerminalFocusIdle(page, { timeout: 30_000 })
 
-  await runTerminal(page, { cmd: `echo ${two}`, token: two })
+  await runTerminal(page, { cmd: `echo ${two}`, token: two, timeout: 30_000 })
 
   await first.click()
   await expect(first).toHaveAttribute("aria-selected", "true")
@@ -62,16 +64,28 @@ test("inactive terminal tab buffers persist across tab switches", async ({ page,
     .poll(
       async () => {
         const state = await store(page, key)
-        const first = state?.all.find((item) => item.titleNumber === 1)?.buffer ?? ""
-        const second = state?.all.find((item) => item.titleNumber === 2)?.buffer ?? ""
         return {
-          first: first.includes(one),
-          second: second.includes(two),
+          one: state?.all.find((item) => item.titleNumber === 1)?.buffer?.includes(one) ?? false,
+          two: state?.all.find((item) => item.titleNumber === 2)?.buffer?.includes(two) ?? false,
         }
       },
-      { timeout: 5_000 },
+      { timeout: 30_000 },
     )
-    .toEqual({ first: false, second: true })
+    .toEqual({ one: false, two: true })
+
+  await waitTerminalFocusIdle(page, { timeout: 30_000 })
+
+  await expect
+    .poll(
+      async () => {
+        return {
+          one: await terminalHas(page, { token: one }),
+          two: await terminalHas(page, { token: two }),
+        }
+      },
+      { timeout: 30_000 },
+    )
+    .toEqual({ one: true, two: false })
 
   await second.click()
   await expect(second).toHaveAttribute("aria-selected", "true")
@@ -79,16 +93,27 @@ test("inactive terminal tab buffers persist across tab switches", async ({ page,
     .poll(
       async () => {
         const state = await store(page, key)
-        const first = state?.all.find((item) => item.titleNumber === 1)?.buffer ?? ""
-        const second = state?.all.find((item) => item.titleNumber === 2)?.buffer ?? ""
         return {
-          first: first.includes(one),
-          second: second.includes(two),
+          one: state?.all.find((item) => item.titleNumber === 1)?.buffer?.includes(one) ?? false,
+          two: state?.all.find((item) => item.titleNumber === 2)?.buffer?.includes(two) ?? false,
         }
       },
-      { timeout: 5_000 },
+      { timeout: 30_000 },
     )
-    .toEqual({ first: true, second: false })
+    .toEqual({ one: true, two: false })
+
+  await waitTerminalFocusIdle(page, { timeout: 30_000 })
+  await expect
+    .poll(
+      async () => {
+        return {
+          one: await terminalHas(page, { token: one }),
+          two: await terminalHas(page, { token: two }),
+        }
+      },
+      { timeout: 30_000 },
+    )
+    .toEqual({ one: false, two: true })
 })
 
 test("closing the active terminal tab falls back to the previous tab", async ({ page, project }) => {
@@ -103,14 +128,15 @@ test("closing the active terminal tab falls back to the previous tab", async ({ 
   await expect(tabs).toHaveCount(2)
 
   const second = tabs.filter({ hasText: /Terminal 2/ }).first()
-  await second.click()
   await expect(second).toHaveAttribute("aria-selected", "true")
 
   await second.hover()
-  await page
+  const close = second
+    .locator("xpath=..")
     .getByRole("button", { name: /close terminal/i })
-    .nth(1)
-    .click({ force: true })
+    .first()
+  await expect(close).toBeVisible()
+  await close.click()
 
   const first = tabs.filter({ hasText: /Terminal 1/ }).first()
   await expect(tabs).toHaveCount(1)

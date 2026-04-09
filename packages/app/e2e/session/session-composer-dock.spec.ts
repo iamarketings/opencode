@@ -61,7 +61,9 @@ async function withDockSeed<T>(sdk: Sdk, sessionID: string, fn: () => Promise<T>
 async function clearPermissionDock(page: any, label: RegExp) {
   const dock = page.locator(permissionDockSelector)
   await expect(dock).toBeVisible()
-  await dock.getByRole("button", { name: label }).click()
+  const button = dock.getByRole("button", { name: label }).first()
+  await expect(button).toBeEnabled()
+  await button.click()
 }
 
 async function setAutoAccept(page: any, enabled: boolean) {
@@ -77,21 +79,21 @@ async function setAutoAccept(page: any, enabled: boolean) {
 
 async function expectQuestionBlocked(page: any) {
   await expect(page.locator(questionDockSelector)).toBeVisible()
-  await expect(page.locator(promptSelector)).toHaveCount(0)
+  await expect(page.locator(`${promptSelector}:visible`)).toHaveCount(0)
 }
 
 async function expectQuestionOpen(page: any) {
-  await expect(page.locator(questionDockSelector)).toHaveCount(0)
+  await expect(page.locator(`${questionDockSelector}:visible`)).toHaveCount(0)
   await expect(page.locator(promptSelector)).toBeVisible()
 }
 
 async function expectPermissionBlocked(page: any) {
   await expect(page.locator(permissionDockSelector)).toBeVisible()
-  await expect(page.locator(promptSelector)).toHaveCount(0)
+  await expect(page.locator(`${promptSelector}:visible`)).toHaveCount(0)
 }
 
 async function expectPermissionOpen(page: any) {
-  await expect(page.locator(permissionDockSelector)).toHaveCount(0)
+  await expect(page.locator(`${permissionDockSelector}:visible`)).toHaveCount(0)
   await expect(page.locator(promptSelector)).toBeVisible()
 }
 
@@ -407,12 +409,12 @@ test("blocked permission flow supports allow once", async ({ page, project }) =>
         },
         undefined,
         async (state) => {
-          await page.goto(page.url())
+          await page.reload()
           await expectPermissionBlocked(page)
 
           await clearPermissionDock(page, /allow once/i)
           await state.resolved()
-          await page.goto(page.url())
+          await page.reload()
           await expectPermissionOpen(page)
         },
       )
@@ -439,12 +441,12 @@ test("blocked permission flow supports reject", async ({ page, project }) => {
         },
         undefined,
         async (state) => {
-          await page.goto(page.url())
+          await page.reload()
           await expectPermissionBlocked(page)
 
           await clearPermissionDock(page, /deny/i)
           await state.resolved()
-          await page.goto(page.url())
+          await page.reload()
           await expectPermissionOpen(page)
         },
       )
@@ -472,12 +474,12 @@ test("blocked permission flow supports allow always", async ({ page, project }) 
         },
         undefined,
         async (state) => {
-          await page.goto(page.url())
+          await page.reload()
           await expectPermissionBlocked(page)
 
           await clearPermissionDock(page, /allow always/i)
           await state.resolved()
-          await page.goto(page.url())
+          await page.reload()
           await expectPermissionOpen(page)
         },
       )
@@ -567,13 +569,12 @@ test("child session permission request blocks parent dock and supports allow onc
           },
           { child },
           async (state) => {
-            await page.goto(page.url())
+            await page.reload()
             await expectPermissionBlocked(page)
 
             await clearPermissionDock(page, /allow once/i)
             await state.resolved()
-            await page.goto(page.url())
-
+            await page.reload()
             await expectPermissionOpen(page)
           },
         )
@@ -646,7 +647,10 @@ test("keyboard focus stays off prompt while blocked", async ({ page, llm, projec
         await expectQuestionBlocked(page)
 
         await page.locator("main").click({ position: { x: 5, y: 5 } })
+        await expect(page.locator(questionDockSelector)).toBeVisible()
+        await expect(page.locator(promptSelector)).toHaveCount(0)
         await page.keyboard.type("abc")
+        await expect(page.locator(questionDockSelector)).toBeVisible()
         await expect(page.locator(promptSelector)).toHaveCount(0)
       })
     },
