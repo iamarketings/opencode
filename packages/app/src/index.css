@@ -170,11 +170,6 @@
     isolation: isolate;
 
     animation: glow 10s infinite linear;
-
-    &:focus,
-    &:focus-visible {
-      border-color: transparent;
-    }
   }
 
   @keyframes glow {
@@ -211,6 +206,7 @@
 
   [data-dock-surface="shell"].glowing-border {
     overflow: visible;
+    border-color: transparent;
   }
 
   [data-component="getting-started"] {
