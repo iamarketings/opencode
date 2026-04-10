@@ -144,7 +144,11 @@ export function Session() {
   const disabled = createMemo(() => permissions().length > 0 || questions().length > 0)
 
   const pending = createMemo(() => {
-    return messages().findLast((x) => x.role === "assistant" && !x.time.completed)?.id
+    const lastMessage = messages().at(-1)
+    if (!lastMessage || lastMessage.role !== "assistant") return
+    if (lastMessage.time.completed) return
+    if (lastMessage.error) return
+    return lastMessage.id
   })
 
   const lastAssistant = createMemo(() => {
