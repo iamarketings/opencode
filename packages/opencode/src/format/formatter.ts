@@ -411,3 +411,12 @@ export const dfmt: Info = {
     return [match, "-i", "$FILE"]
   },
 }
+
+export const taplo: Info = {
+  name: "taplo",
+  command: ["taplo", "fmt", "$FILE"],
+  extensions: [".toml"],
+  async enabled() {
+    return which("taplo") !== null
+  },
+}
