@@ -716,7 +716,6 @@ export namespace Provider {
         }
       }),
       "cloudflare-ai-gateway": Effect.fnUntraced(function* (input: Info) {
-        // When baseURL is already configured (e.g. corporate config), skip the ID checks.
         if (input.options?.baseURL) return { autoload: false }
 
         const auth = yield* dep.auth(input.id)
@@ -740,7 +739,6 @@ export namespace Provider {
           }
         }
 
-        // Get API token from env or auth - required for authenticated gateways
         const apiToken = yield* Effect.gen(function* () {
           const envToken = Env.get("CLOUDFLARE_API_TOKEN") || Env.get("CF_AIG_TOKEN")
           if (envToken) return envToken
@@ -755,7 +753,6 @@ export namespace Provider {
           )
         }
 
-        // Use official ai-gateway-provider package (v2.x for AI SDK v5 compatibility)
         const { createAiGateway } = yield* Effect.promise(() => import("ai-gateway-provider"))
         const { createUnified } = yield* Effect.promise(() => import("ai-gateway-provider/providers/unified"))
 
@@ -789,7 +786,6 @@ export namespace Provider {
         return {
           autoload: true,
           async getModel(_sdk: any, modelID: string, _options?: Record<string, any>) {
-            // Model IDs use Unified API format: provider/model (e.g., "anthropic/claude-sonnet-4-5")
             return aigateway(unified(modelID))
           },
           options: {},
@@ -814,6 +810,70 @@ export namespace Provider {
             },
           },
         }),
+      maple: Effect.fnUntraced(function* (input: Info) {
+        const cfg = yield* dep.config()
+        const baseURL = cfg.provider?.["maple"]?.options?.baseURL ?? "http://127.0.0.1:8080/v1"
+
+        const auth = yield* dep.auth("maple")
+        const apiKey = auth?.type === "api" ? auth.key : Env.get("MAPLE_API_KEY")
+
+        if (!apiKey) return { autoload: false }
+
+        try {
+          const response = yield* Effect.promise(() =>
+            fetch(`${baseURL}/models`, {
+              headers: { Authorization: `Bearer ${apiKey}` },
+              signal: AbortSignal.timeout(5000),
+            }),
+          )
+          if (!response.ok) {
+            log.warn("Failed to fetch Maple models", { status: response.status })
+            return { autoload: false }
+          }
+          const data = yield* Effect.promise(() => response.json() as Promise<{ data?: Array<{ id: string }> }>)
+          const models = data.data ?? []
+
+          for (const model of models) {
+            input.models[model.id] = {
+              id: ModelID.make(model.id),
+              providerID: ProviderID.make("maple"),
+              name: model.id,
+              api: {
+                id: model.id,
+                url: baseURL,
+                npm: "@ai-sdk/openai-compatible",
+              },
+              status: "active",
+              headers: {},
+              options: {},
+              cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+              limit: { context: 128000, output: 8192 },
+              capabilities: {
+                temperature: true,
+                reasoning: false,
+                attachment: false,
+                toolcall: true,
+                input: { text: true, audio: false, image: false, video: false, pdf: false },
+                output: { text: true, audio: false, image: false, video: false, pdf: false },
+                interleaved: false,
+              },
+              release_date: "",
+              variants: {},
+            }
+          }
+        } catch (e) {
+          log.warn("Failed to connect to Maple proxy", { error: e })
+          return { autoload: false }
+        }
+
+        return {
+          autoload: Object.keys(input.models).length > 0,
+          options: {
+            baseURL,
+            apiKey,
+          },
+        }
+      }),
     }
   }
 
@@ -1056,6 +1116,16 @@ export namespace Provider {
           const dep = {
             auth: (id: string) => auth.get(id).pipe(Effect.orDie),
             config: () => config.get(),
+          }
+
+          // Add Maple AI provider (models are populated dynamically from the proxy)
+          database["maple"] = {
+            id: ProviderID.make("maple"),
+            name: "Maple AI",
+            source: "custom",
+            env: ["MAPLE_API_KEY"],
+            options: {},
+            models: {},
           }
 
           log.info("init")
