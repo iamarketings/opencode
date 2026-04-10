@@ -73,7 +73,11 @@ export namespace ProviderTransform {
         .filter((msg): msg is ModelMessage => msg !== undefined && msg.content !== "")
     }
 
-    if (model.api.id.includes("claude")) {
+    const isClaudeToolCall =
+      model.api.id.includes("claude") ||
+      (model.providerID === "litellm" &&
+        ((model.options?.underlyingModel as string) ?? "").toLowerCase().includes("claude"))
+    if (isClaudeToolCall) {
       const scrub = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "_")
       return msgs.map((msg) => {
         if (msg.role === "assistant" && Array.isArray(msg.content)) {
@@ -278,6 +282,9 @@ export namespace ProviderTransform {
   export function message(msgs: ModelMessage[], model: Provider.Model, options: Record<string, unknown>) {
     msgs = unsupportedParts(msgs, model)
     msgs = normalizeMessages(msgs, model, options)
+    const underlying = ((model.options?.underlyingModel as string) ?? "").toLowerCase()
+    const isLiteLLMClaude =
+      model.providerID === "litellm" && (underlying.includes("claude") || underlying.includes("anthropic"))
     if (
       (model.providerID === "anthropic" ||
         model.providerID === "google-vertex-anthropic" ||
@@ -285,7 +292,8 @@ export namespace ProviderTransform {
         model.api.id.includes("claude") ||
         model.id.includes("anthropic") ||
         model.id.includes("claude") ||
-        model.api.npm === "@ai-sdk/anthropic") &&
+        model.api.npm === "@ai-sdk/anthropic" ||
+        isLiteLLMClaude) &&
       model.api.npm !== "@ai-sdk/gateway"
     ) {
       msgs = applyCaching(msgs, model)
@@ -395,6 +403,48 @@ export namespace ProviderTransform {
       }
     }
     if (id.includes("grok")) return {}
+
+    // LiteLLM proxied models: infer reasoning variant from the underlying model
+    // to avoid false-positive reasoning param injection for aliased models.
+    // Model aliases (e.g., "sonnet-4.5") may not contain "claude" or "anthropic",
+    // so we also check the underlying model stored in options.underlyingModel
+    // (e.g., "azure_ai/claude-sonnet-4-5").
+    // NOTE: @ai-sdk/openai-compatible passes provider options as raw request body
+    // fields, so we must use snake_case (budget_tokens) not camelCase (budgetTokens)
+    // since LiteLLM forwards them directly to the upstream API.
+    if (model.providerID === "litellm" && model.capabilities.reasoning) {
+      const apiId = model.api.id.toLowerCase()
+      const underlying = ((model.options?.underlyingModel as string) ?? "").toLowerCase()
+      const isClaude = [apiId, underlying].some((s) => s.includes("claude") || s.includes("anthropic"))
+      if (isClaude) {
+        const isAdaptive = ["opus-4-6", "opus-4.6", "sonnet-4-6", "sonnet-4.6"].some(
+          (v) => apiId.includes(v) || underlying.includes(v),
+        )
+        if (isAdaptive) {
+          return Object.fromEntries(
+            ["low", "medium", "high", "max"].map((effort) => [
+              effort,
+              { thinking: { type: "enabled", budget_tokens: Math.min(16_000, Math.floor(model.limit.output / 2 - 1)) } },
+            ]),
+          )
+        }
+        return {
+          high: {
+            thinking: {
+              type: "enabled",
+              budget_tokens: Math.min(16_000, Math.floor(model.limit.output / 2 - 1)),
+            },
+          },
+          max: {
+            thinking: {
+              type: "enabled",
+              budget_tokens: Math.min(31_999, model.limit.output - 1),
+            },
+          },
+        }
+      }
+      return Object.fromEntries(WIDELY_SUPPORTED_EFFORTS.map((effort) => [effort, { reasoningEffort: effort }]))
+    }
 
     switch (model.api.npm) {
       case "@openrouter/ai-sdk-provider":
