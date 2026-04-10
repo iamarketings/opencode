@@ -1229,7 +1229,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     }
 
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-      if (event.altKey || event.ctrlKey || event.metaKey) return
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        event.stopImmediatePropagation()
+        return
+      }
+
       const { collapsed } = getCaretState()
       if (!collapsed) return
 
@@ -1344,7 +1348,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               aria-label={placeholder()}
               contenteditable="true"
               autocapitalize={store.mode === "normal" ? "sentences" : "off"}
-              autocorrect={store.mode === "normal" ? "on" : "off"}
+              autocorrect="off"
               spellcheck={store.mode === "normal"}
               inputMode="text"
               // @ts-expect-error
