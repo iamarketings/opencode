@@ -82,3 +82,35 @@ describe("session action routes", () => {
     })
   })
 })
+
+describe("abort session resilience", () => {
+  test("session remains readable after abort", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const session = await Session.create({})
+        const msg = await user(session.id, "pre-abort")
+        const cancel = spyOn(SessionPrompt, "cancel").mockResolvedValue()
+        const app = Server.Default().app
+
+        const abort = await app.request(`/session/${session.id}/abort`, { method: "POST" })
+        expect(abort.status).toBe(200)
+
+        // Session must still be readable
+        const get = await app.request(`/session/${session.id}`)
+        expect(get.status).toBe(200)
+        const info = (await get.json()) as { id: string }
+        expect(info.id).toBe(session.id)
+
+        // Messages must still be accessible
+        const msgs = await app.request(`/session/${session.id}/message`)
+        expect(msgs.status).toBe(200)
+        const body = (await msgs.json()) as any[]
+        expect(body.length).toBeGreaterThan(0)
+
+        await Session.remove(session.id)
+      },
+    })
+  })
+})
