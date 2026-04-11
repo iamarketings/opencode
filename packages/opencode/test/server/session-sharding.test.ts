@@ -63,7 +63,6 @@ async function msg(sid: SessionID, text: string) {
     agent: "test",
     model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
     tools: {},
-    mode: "",
   } satisfies MessageV2.User)
   await Session.updatePart({
     id: PartID.ascending(),
@@ -199,7 +198,7 @@ describe("sharding via serve API", () => {
 })
 
 describe("getPart shard routing", () => {
-  test("tool parts written to shard are readable via getPart", async () => {
+  test("resolveSession routes to shard for tool parts", async () => {
     await using tmp = await tmpdir({ git: true })
     await Instance.provide({
       directory: tmp.path,
@@ -220,7 +219,6 @@ describe("getPart shard routing", () => {
           tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
           time: { created: Date.now() },
           agent: "test",
-          tools: {},
           mode: "",
         } satisfies MessageV2.Assistant)
 

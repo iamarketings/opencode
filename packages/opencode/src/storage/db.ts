@@ -417,43 +417,94 @@ export namespace Database {
 
       log.info("migrate.start", { root, sessions: ids.length })
 
-      dst.exec("BEGIN IMMEDIATE")
+      const ph = ids.map(() => "?").join(",")
+      const mem = Path.endsWith(":memory:")
+      if (!mem) dst.exec(`ATTACH DATABASE '${Path}' AS global`)
       try {
-        const msg = dst.prepare(
-          "INSERT OR IGNORE INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)",
-        )
-        const part = dst.prepare(
-          "INSERT OR IGNORE INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        const todo = dst.prepare(
-          "INSERT OR IGNORE INTO todo (session_id, content, status, priority, position, time_created, time_updated) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        )
-        const seq = dst.prepare("INSERT OR IGNORE INTO event_sequence (aggregate_id, seq) VALUES (?, ?)")
-        const evt = dst.prepare(
-          "INSERT OR IGNORE INTO event (id, aggregate_id, seq, type, data, origin) VALUES (?, ?, ?, ?, ?, ?)",
-        )
-
-        for (const sid of ids) {
-          for (const r of src.query("SELECT * FROM message WHERE session_id = ?").all(sid) as any[])
-            msg.run(r.id, r.session_id, r.time_created, r.time_updated, r.data)
-          for (const r of src.query("SELECT * FROM part WHERE session_id = ?").all(sid) as any[])
-            part.run(r.id, r.message_id, r.session_id, r.time_created, r.time_updated, r.data)
-          for (const r of src.query("SELECT * FROM todo WHERE session_id = ?").all(sid) as any[])
-            todo.run(r.session_id, r.content, r.status, r.priority, r.position, r.time_created, r.time_updated)
-          for (const r of src.query("SELECT * FROM event_sequence WHERE aggregate_id = ?").all(sid) as any[])
-            seq.run(r.aggregate_id, r.seq)
-          for (const r of src.query("SELECT * FROM event WHERE aggregate_id = ?").all(sid) as any[])
-            evt.run(r.id, r.aggregate_id, r.seq, r.type, r.data, r.origin)
+        dst.exec("BEGIN IMMEDIATE")
+        try {
+          if (mem) {
+            const msg = dst.prepare(
+              "INSERT OR IGNORE INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)",
+            )
+            for (const r of src.query(`SELECT * FROM message WHERE session_id IN (${ph})`).all(...ids) as any[])
+              msg.run(r.id, r.session_id, r.time_created, r.time_updated, r.data)
+            const part = dst.prepare(
+              "INSERT OR IGNORE INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            for (const r of src.query(`SELECT * FROM part WHERE session_id IN (${ph})`).all(...ids) as any[])
+              part.run(r.id, r.message_id, r.session_id, r.time_created, r.time_updated, r.data)
+            const todo = dst.prepare(
+              "INSERT OR IGNORE INTO todo (session_id, content, status, priority, position, time_created, time_updated) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            for (const r of src.query(`SELECT * FROM todo WHERE session_id IN (${ph})`).all(...ids) as any[])
+              todo.run(r.session_id, r.content, r.status, r.priority, r.position, r.time_created, r.time_updated)
+            const seq = dst.prepare("INSERT OR IGNORE INTO event_sequence (aggregate_id, seq) VALUES (?, ?)")
+            for (const r of src
+              .query(`SELECT * FROM event_sequence WHERE aggregate_id IN (${ph})`)
+              .all(...ids) as any[])
+              seq.run(r.aggregate_id, r.seq)
+            const evt = dst.prepare(
+              "INSERT OR IGNORE INTO event (id, aggregate_id, seq, type, data, origin) VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            for (const r of src.query(`SELECT * FROM event WHERE aggregate_id IN (${ph})`).all(...ids) as any[])
+              evt.run(r.id, r.aggregate_id, r.seq, r.type, r.data, r.origin)
+          } else {
+            dst
+              .query(
+                `INSERT OR IGNORE INTO message (id, session_id, time_created, time_updated, data) SELECT id, session_id, time_created, time_updated, data FROM global.message WHERE session_id IN (${ph})`,
+              )
+              .run(...ids)
+            dst
+              .query(
+                `INSERT OR IGNORE INTO part (id, message_id, session_id, time_created, time_updated, data) SELECT id, message_id, session_id, time_created, time_updated, data FROM global.part WHERE session_id IN (${ph})`,
+              )
+              .run(...ids)
+            dst
+              .query(
+                `INSERT OR IGNORE INTO todo (session_id, content, status, priority, position, time_created, time_updated) SELECT session_id, content, status, priority, position, time_created, time_updated FROM global.todo WHERE session_id IN (${ph})`,
+              )
+              .run(...ids)
+            dst
+              .query(
+                `INSERT OR IGNORE INTO event_sequence (aggregate_id, seq) SELECT aggregate_id, seq FROM global.event_sequence WHERE aggregate_id IN (${ph})`,
+              )
+              .run(...ids)
+            dst
+              .query(
+                `INSERT OR IGNORE INTO event (id, aggregate_id, seq, type, data, origin) SELECT id, aggregate_id, seq, type, data, origin FROM global.event WHERE aggregate_id IN (${ph})`,
+              )
+              .run(...ids)
+          }
+          dst.exec("COMMIT")
+          dst.run(meta)
+          for (const sid of ids) {
+            const msg = src.query("SELECT MAX(time_created) as t FROM message WHERE session_id = ?").get(sid) as {
+              t: number | null
+            } | null
+            const part = src.query("SELECT MAX(time_created) as t FROM part WHERE session_id = ?").get(sid) as {
+              t: number | null
+            } | null
+            const todo = src.query("SELECT MAX(time_created) as t FROM todo WHERE session_id = ?").get(sid) as {
+              t: number | null
+            } | null
+            dst
+              .query("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)")
+              .run(`swept:msg:${sid}`, String(msg?.t ?? 0))
+            dst
+              .query("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)")
+              .run(`swept:part:${sid}`, String(part?.t ?? 0))
+            dst
+              .query("INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)")
+              .run(`swept:todo:${sid}`, String(todo?.t ?? 0))
+          }
+          log.info("migrate.done", { root, sessions: ids.length })
+        } catch (err) {
+          dst.exec("ROLLBACK")
+          throw err
         }
-
-        dst.exec("COMMIT")
-        dst.run(meta)
-        const max = src.query("SELECT MAX(time_created) as t FROM message WHERE session_id = ?").get(root) as { t: number | null } | null
-        dst.query("INSERT OR REPLACE INTO _meta (key, value) VALUES ('swept', ?)").run(String(max?.t ?? 0))
-        log.info("migrate.done", { root, sessions: ids.length })
-      } catch (err) {
-        dst.exec("ROLLBACK")
-        throw err
+      } finally {
+        if (!mem) dst.exec("DETACH DATABASE global")
       }
     } finally {
       migrating.delete(root)
@@ -463,13 +514,34 @@ export namespace Database {
   export function ensureShard(id: string): string | undefined {
     const root = sessionRoot(id)
     if (root) {
-      if (!swept.has(root)) {
-        swept.add(root)
+      if (!swept.has(id)) {
+        swept.add(id)
         const db = session(root).$client
         db.run(meta)
-        const marker = db.query("SELECT value FROM _meta WHERE key = 'swept'").get() as { value: string } | null
-        const max = Client().$client.query("SELECT MAX(time_created) as t FROM message WHERE session_id = ? LIMIT 1").get(id) as { t: number | null } | null
-        if (!marker || String(max?.t ?? 0) !== marker.value) seed(root)
+        const msg = db.query("SELECT value FROM _meta WHERE key = ?").get(`swept:msg:${id}`) as { value: string } | null
+        const part = db.query("SELECT value FROM _meta WHERE key = ?").get(`swept:part:${id}`) as {
+          value: string
+        } | null
+        const todo = db.query("SELECT value FROM _meta WHERE key = ?").get(`swept:todo:${id}`) as {
+          value: string
+        } | null
+        const gmsg = Client()
+          .$client.query("SELECT MAX(time_created) as t FROM message WHERE session_id = ?")
+          .get(id) as { t: number | null } | null
+        const gpart = Client()
+          .$client.query("SELECT MAX(time_created) as t FROM part WHERE session_id = ?")
+          .get(id) as { t: number | null } | null
+        const gtodo = Client()
+          .$client.query("SELECT MAX(time_created) as t FROM todo WHERE session_id = ?")
+          .get(id) as { t: number | null } | null
+        const stale =
+          !msg ||
+          String(gmsg?.t ?? 0) !== msg.value ||
+          !part ||
+          String(gpart?.t ?? 0) !== part.value ||
+          !todo ||
+          String(gtodo?.t ?? 0) !== todo.value
+        if (stale) seed(root)
       }
       return root
     }
@@ -501,6 +573,7 @@ export namespace Database {
   export function close() {
     for (const item of cache.values()) item.db.$client.close()
     cache.clear()
+    swept.clear()
     Client().$client.close()
     Client.reset()
   }

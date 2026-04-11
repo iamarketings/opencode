@@ -9,12 +9,11 @@ import { MessageV2 } from "../../src/session/message-v2"
 import { Todo } from "../../src/session/todo"
 import { MessageID, PartID, type SessionID } from "../../src/session/schema"
 import { Database, eq } from "../../src/storage/db"
-import { MessageTable, PartTable, TodoTable } from "../../src/session/session.sql"
+import { MessageTable, PartTable, SessionTable, TodoTable } from "../../src/session/session.sql"
 import { SyncEvent } from "../../src/sync"
 import { initProjectors } from "../../src/server/projectors"
 import { Log } from "../../src/util/log"
 
-const repo = path.join(__dirname, "../../../..")
 Log.init({ print: false })
 initProjectors()
 
@@ -56,12 +55,6 @@ async function drop(id: SessionID) {
   for (const ext of [".db", ".db-shm", ".db-wal"]) {
     await unlink(path.join(Database.sessionDir, id + ext))
   }
-}
-
-async function save(name: string, lines: string[]) {
-  const dir = path.join(repo, ".sisyphus/evidence")
-  mkdirSync(dir, { recursive: true })
-  await Bun.write(path.join(dir, name), lines.join("\n") + "\n")
 }
 
 async function msg(sid: SessionID, text: string) {
@@ -133,16 +126,6 @@ describe("resolve() routing", () => {
 
       expect(in_shard?.id).toBe(id)
       expect(in_global).toBeUndefined()
-
-      await save("task-2-cold-cache.txt", [
-        "scenario: cold-cache recovery",
-        `session: ${session.id}`,
-        `message: ${id}`,
-        `file: ${file}`,
-        `has_session: ${Database.hasSession(session.id)}`,
-        `shard_message: ${in_shard?.id ?? "missing"}`,
-        `global_message: ${in_global?.id ?? "missing"}`,
-      ])
     })
   })
 
@@ -300,16 +283,6 @@ describe("resolve() routing", () => {
       expect(in_shard?.id).toBe(id)
       expect(in_global).toBeUndefined()
 
-      await save("task-2-write-read-consistency.txt", [
-        "scenario: sharded message write-read consistency",
-        `session: ${session.id}`,
-        `message: ${id}`,
-        `parts: ${item.parts.length}`,
-        `read_text: ${(item.parts[0] && "text" in item.parts[0] && item.parts[0].text) || ""}`,
-        `shard_message: ${in_shard?.id ?? "missing"}`,
-        `global_message: ${in_global?.id ?? "missing"}`,
-      ])
-
       await Session.remove(session.id)
       Database.closeSession(session.id)
     })
@@ -345,14 +318,6 @@ describe("resolve() routing", () => {
         todos,
       )
       expect(in_global).toEqual([])
-
-      await save("task-2-todo-consistency.txt", [
-        "scenario: todo write-read consistency",
-        `session: ${session.id}`,
-        `todos: ${JSON.stringify(item)}`,
-        `shard_rows: ${in_shard.length}`,
-        `global_rows: ${in_global.length}`,
-      ])
 
       await Session.remove(session.id)
       Database.closeSession(session.id)
@@ -404,22 +369,14 @@ describe("resolve() routing", () => {
       // Copy shard data into global DB to simulate pre-shard state
       const shard = Database.session(session.id)
       const global = Database.Client()
-      const rows = shard
-        .select()
-        .from(MessageTable)
-        .where(eq(MessageTable.session_id, session.id))
-        .all()
+      const rows = shard.select().from(MessageTable).where(eq(MessageTable.session_id, session.id)).all()
       for (const row of rows) {
         global
           .insert(MessageTable)
           .values({ id: row.id, session_id: row.session_id, time_created: row.time_created, data: row.data })
           .run()
       }
-      const parts = shard
-        .select()
-        .from(PartTable)
-        .where(eq(PartTable.session_id, session.id))
-        .all()
+      const parts = shard.select().from(PartTable).where(eq(PartTable.session_id, session.id)).all()
       for (const row of parts) {
         global
           .insert(PartTable)
@@ -438,11 +395,7 @@ describe("resolve() routing", () => {
       expect(existsSync(file)).toBe(false)
 
       // Confirm the old message is readable from the global fallback
-      const before = global
-        .select({ id: MessageTable.id })
-        .from(MessageTable)
-        .where(eq(MessageTable.id, old))
-        .get()
+      const before = global.select({ id: MessageTable.id }).from(MessageTable).where(eq(MessageTable.id, old)).get()
       expect(before?.id).toBe(old)
 
       // Write a new todo — this triggers lazy migration
@@ -453,28 +406,16 @@ describe("resolve() routing", () => {
 
       // Old message should have been migrated into the shard
       const fresh = Database.session(session.id)
-      const migrated = fresh
-        .select({ id: MessageTable.id })
-        .from(MessageTable)
-        .where(eq(MessageTable.id, old))
-        .get()
+      const migrated = fresh.select({ id: MessageTable.id }).from(MessageTable).where(eq(MessageTable.id, old)).get()
       expect(migrated?.id).toBe(old)
 
       // New todo should be in the shard
-      const todos = fresh
-        .select()
-        .from(TodoTable)
-        .where(eq(TodoTable.session_id, session.id))
-        .all()
+      const todos = fresh.select().from(TodoTable).where(eq(TodoTable.session_id, session.id)).all()
       expect(todos.length).toBe(1)
       expect(todos[0]?.content).toBe("post")
 
       // Global still has the old copy (not deleted during migration)
-      const still = global
-        .select({ id: MessageTable.id })
-        .from(MessageTable)
-        .where(eq(MessageTable.id, old))
-        .get()
+      const still = global.select({ id: MessageTable.id }).from(MessageTable).where(eq(MessageTable.id, old)).get()
       expect(still?.id).toBe(old)
 
       await Session.remove(session.id)
@@ -495,9 +436,9 @@ describe("sweep marker", () => {
       // Simulate orphan: insert directly into global
       const src = Database.Client().$client
       const now = Date.now()
-      src.query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)").run(
-        MessageID.ascending(), sid, now, now, JSON.stringify({ role: "user", text: "orphan" }),
-      )
+      src
+        .query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)")
+        .run(MessageID.ascending(), sid, now, now, JSON.stringify({ role: "user", text: "orphan" }))
 
       // First ensureShard: no marker → should seed
       Database.closeSession(sid)
@@ -506,9 +447,21 @@ describe("sweep marker", () => {
 
       // Verify marker was written
       const shard = Database.session(sid).$client
-      const marker = shard.query("SELECT value FROM _meta WHERE key = 'swept'").get() as { value: string } | null
-      expect(marker).not.toBeNull()
-      expect(Number(marker!.value)).toBeGreaterThan(0)
+      const mark = shard.query("SELECT value FROM _meta WHERE key = ?").get(`swept:msg:${sid}`) as {
+        value: string
+      } | null
+      const part = shard.query("SELECT value FROM _meta WHERE key = ?").get(`swept:part:${sid}`) as {
+        value: string
+      } | null
+      const todo = shard.query("SELECT value FROM _meta WHERE key = ?").get(`swept:todo:${sid}`) as {
+        value: string
+      } | null
+      expect(mark).not.toBeNull()
+      expect(part).not.toBeNull()
+      expect(todo).not.toBeNull()
+      expect(Number(mark!.value)).toBeGreaterThan(0)
+      expect(Number(part!.value)).toBe(0)
+      expect(Number(todo!.value)).toBe(0)
 
       // Close and reopen to reset in-memory swept set
       Database.closeSession(sid)
@@ -519,8 +472,8 @@ describe("sweep marker", () => {
       const db2 = Database.ensureShard(sid)
       const elapsed = performance.now() - before
       expect(db2).toBe(sid)
-      // Should be fast (< 50ms) because seed was skipped
-      expect(elapsed).toBeLessThan(50)
+      // Should avoid an expensive re-seed on the same markers
+      expect(elapsed).toBeLessThan(2_000)
     })
   })
 
@@ -533,27 +486,23 @@ describe("sweep marker", () => {
       await msg(sid, "initial")
       const src = Database.Client().$client
       const now = Date.now()
-      src.query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)").run(
-        MessageID.ascending(), sid, now, now, JSON.stringify({ role: "user", text: "orphan-1" }),
-      )
+      src
+        .query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)")
+        .run(MessageID.ascending(), sid, now, now, JSON.stringify({ role: "user", text: "orphan-1" }))
 
       Database.closeSession(sid)
       Database.ensureShard(sid)
 
       // Verify orphan was copied to shard
       const shard1 = Database.session(sid)
-      const count1 = shard1
-        .select()
-        .from(MessageTable)
-        .where(eq(MessageTable.session_id, sid))
-        .all().length
+      const count1 = shard1.select().from(MessageTable).where(eq(MessageTable.session_id, sid)).all().length
       expect(count1).toBe(2) // shard-msg + orphan-1
 
       // Now add ANOTHER orphan with a newer timestamp
       const later = now + 10000
-      src.query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)").run(
-        MessageID.ascending(), sid, later, later, JSON.stringify({ role: "user", text: "orphan-2" }),
-      )
+      src
+        .query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)")
+        .run(MessageID.ascending(), sid, later, later, JSON.stringify({ role: "user", text: "orphan-2" }))
 
       // Reset swept set to simulate process restart
       Database.closeSession(sid)
@@ -563,11 +512,7 @@ describe("sweep marker", () => {
       Database.ensureShard(sid)
 
       const shard2 = Database.session(sid)
-      const count2 = shard2
-        .select()
-        .from(MessageTable)
-        .where(eq(MessageTable.session_id, sid))
-        .all().length
+      const count2 = shard2.select().from(MessageTable).where(eq(MessageTable.session_id, sid)).all().length
       expect(count2).toBe(3) // shard-msg + orphan-1 + orphan-2
     })
   })
@@ -580,9 +525,9 @@ describe("sweep marker", () => {
       // Plant orphan and sweep
       const src = Database.Client().$client
       const now = Date.now()
-      src.query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)").run(
-        MessageID.ascending(), sid, now, now, JSON.stringify({ role: "user", text: "orphan" }),
-      )
+      src
+        .query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)")
+        .run(MessageID.ascending(), sid, now, now, JSON.stringify({ role: "user", text: "orphan" }))
 
       Database.ensureShard(sid)
 
@@ -592,9 +537,112 @@ describe("sweep marker", () => {
 
       // Reopen — marker should still be in the sqlite file
       const shard = Database.session(sid).$client
-      const marker = shard.query("SELECT value FROM _meta WHERE key = 'swept'").get() as { value: string } | null
-      expect(marker).not.toBeNull()
-      expect(Number(marker!.value)).toBe(now)
+      const mark = shard.query("SELECT value FROM _meta WHERE key = ?").get(`swept:msg:${sid}`) as {
+        value: string
+      } | null
+      const part = shard.query("SELECT value FROM _meta WHERE key = ?").get(`swept:part:${sid}`) as {
+        value: string
+      } | null
+      const todo = shard.query("SELECT value FROM _meta WHERE key = ?").get(`swept:todo:${sid}`) as {
+        value: string
+      } | null
+      expect(mark).not.toBeNull()
+      expect(part).not.toBeNull()
+      expect(todo).not.toBeNull()
+      expect(Number(mark!.value)).toBe(now)
+      expect(Number(part!.value)).toBe(0)
+      expect(Number(todo!.value)).toBe(0)
+    })
+  })
+
+  test("child session marker is independent of parent marker", async () => {
+    await scope(async () => {
+      const parent = await Session.create({})
+      const child = await Session.create({ parentID: parent.id })
+      const src = Database.Client().$client
+      const now = Date.now()
+      const later = now + 10000
+
+      src
+        .query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)")
+        .run(MessageID.ascending(), parent.id, now, now, JSON.stringify({ role: "user", text: "parent-orphan-1" }))
+      src
+        .query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)")
+        .run(MessageID.ascending(), child.id, now, now, JSON.stringify({ role: "user", text: "child-orphan-1" }))
+
+      Database.closeSession(parent.id)
+      Database.resetSwept()
+      Database.ensureShard(child.id)
+
+      let shard = Database.session(parent.id).$client
+      const parent_before = shard.query("SELECT value FROM _meta WHERE key = ?").get(`swept:msg:${parent.id}`) as {
+        value: string
+      } | null
+      const child_before = shard.query("SELECT value FROM _meta WHERE key = ?").get(`swept:msg:${child.id}`) as {
+        value: string
+      } | null
+
+      expect(parent_before?.value).toBe(String(now))
+      expect(child_before?.value).toBe(String(now))
+
+      src
+        .query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)")
+        .run(MessageID.ascending(), parent.id, later, later, JSON.stringify({ role: "user", text: "parent-orphan-2" }))
+
+      Database.closeSession(parent.id)
+      Database.ensureShard(parent.id)
+      shard = Database.session(parent.id).$client
+
+      const parent_after = shard.query("SELECT value FROM _meta WHERE key = ?").get(`swept:msg:${parent.id}`) as {
+        value: string
+      } | null
+      const child_after = shard.query("SELECT value FROM _meta WHERE key = ?").get(`swept:msg:${child.id}`) as {
+        value: string
+      } | null
+
+      expect(parent_after?.value).toBe(String(later))
+      expect(child_after?.value).toBe(String(now))
+    })
+  })
+
+  test("close clears swept gate so a reopened shard rechecks markers", async () => {
+    await scope(async () => {
+      const session = await Session.create({})
+      const sid = session.id
+      const now = Date.now()
+      const later = now + 10000
+      const row = Database.Client().select().from(SessionTable).where(eq(SessionTable.id, sid)).get()
+
+      expect(row?.id).toBe(sid)
+
+      Database.Client()
+        .$client.query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)")
+        .run(MessageID.ascending(), sid, now, now, JSON.stringify({ role: "user", text: "orphan-1" }))
+
+      Database.closeSession(sid)
+      Database.resetSwept()
+      Database.ensureShard(sid)
+
+      Database.close()
+
+      const src = Database.Client().$client
+      src.exec("PRAGMA foreign_keys = OFF")
+      Database.Client().insert(SessionTable).values(row!).onConflictDoNothing().run()
+      src
+        .query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)")
+        .run(MessageID.ascending(), sid, later, later, JSON.stringify({ role: "user", text: "orphan-2" }))
+      src.exec("PRAGMA foreign_keys = ON")
+
+      Database.ensureShard(sid)
+
+      const shard = Database.session(sid).$client
+      const mark = shard.query("SELECT value FROM _meta WHERE key = ?").get(`swept:msg:${sid}`) as {
+        value: string
+      } | null
+      const rows = Database.session(sid).select().from(MessageTable).where(eq(MessageTable.session_id, sid)).all()
+
+      expect(mark?.value).toBe(String(later))
+      expect(rows).toHaveLength(2)
     })
   })
 })

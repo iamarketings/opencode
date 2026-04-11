@@ -62,14 +62,15 @@ export namespace Todo {
       })
 
       const get = Effect.fn("Todo.get")(function* (sessionID: SessionID) {
-        const rows = yield* Effect.sync(() =>
-          Database.resolveSession(sessionID)
+        const rows = yield* Effect.sync(() => {
+          const db = Database.resolveSession(sessionID)
+          return db
             .select()
             .from(TodoTable)
             .where(eq(TodoTable.session_id, sessionID))
             .orderBy(asc(TodoTable.position))
-            .all(),
-        )
+            .all()
+        })
         return rows.map((row) => ({
           content: row.content,
           status: row.status,
@@ -86,5 +87,9 @@ export namespace Todo {
 
   export async function get(sessionID: SessionID) {
     return runPromise((svc) => svc.get(sessionID))
+  }
+
+  export async function update(input: { sessionID: SessionID; todos: Info[] }) {
+    return runPromise((svc) => svc.update(input))
   }
 }
