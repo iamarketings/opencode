@@ -69,6 +69,7 @@ export namespace Database {
 
   const cache = new Map<string, Entry>()
   const migrating = new Set<string>()
+  const swept = new Set<string>()
 
   const schema = [
     `CREATE TABLE IF NOT EXISTS message (
@@ -113,6 +114,7 @@ export namespace Database {
       origin TEXT
     )`,
   ]
+  const meta = `CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT)`
 
   const tables = ["message", "part", "todo", "event_sequence", "event"]
 
@@ -325,6 +327,7 @@ export namespace Database {
 
     if (fresh) {
       for (const sql of schema) db.run(sql)
+      db.run(meta)
     }
 
     cache.set(id, { db, at: Date.now() })
@@ -444,6 +447,9 @@ export namespace Database {
         }
 
         dst.exec("COMMIT")
+        dst.run(meta)
+        const max = src.query("SELECT MAX(time_created) as t FROM message WHERE session_id = ?").get(root) as { t: number | null } | null
+        dst.query("INSERT OR REPLACE INTO _meta (key, value) VALUES ('swept', ?)").run(String(max?.t ?? 0))
         log.info("migrate.done", { root, sessions: ids.length })
       } catch (err) {
         dst.exec("ROLLBACK")
@@ -456,7 +462,17 @@ export namespace Database {
 
   export function ensureShard(id: string): string | undefined {
     const root = sessionRoot(id)
-    if (root) return root
+    if (root) {
+      if (!swept.has(root)) {
+        swept.add(root)
+        const db = session(root).$client
+        db.run(meta)
+        const marker = db.query("SELECT value FROM _meta WHERE key = 'swept'").get() as { value: string } | null
+        const max = Client().$client.query("SELECT MAX(time_created) as t FROM message WHERE session_id = ? LIMIT 1").get(id) as { t: number | null } | null
+        if (!marker || String(max?.t ?? 0) !== marker.value) seed(root)
+      }
+      return root
+    }
 
     const target = findRoot(id)
     if (!target) return undefined
@@ -476,6 +492,10 @@ export namespace Database {
     if (!item) return
     item.db.$client.close()
     cache.delete(id)
+  }
+
+  export function resetSwept() {
+    swept.clear()
   }
 
   export function close() {
