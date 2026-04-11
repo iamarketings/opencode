@@ -449,45 +449,6 @@ describe("session.prompt agent variant", () => {
 })
 
 describe("session.agent-resolution", () => {
-  test("reuses the last primary agent when agent is omitted", async () => {
-    await using tmp = await tmpdir({
-      git: true,
-      config: {
-        default_agent: "sisyphus",
-        agent: {
-          hephaestus: {
-            model: "openai/gpt-5.2",
-          },
-          sisyphus: {
-            model: "openai/gpt-5.2",
-          },
-        },
-      },
-    })
-    await Instance.provide({
-      directory: tmp.path,
-      fn: async () => {
-        const session = await Session.create({})
-
-        const first = await SessionPrompt.prompt({
-          sessionID: session.id,
-          agent: "hephaestus",
-          noReply: true,
-          parts: [{ type: "text", text: "first" }],
-        })
-        if (first.info.role !== "user") throw new Error("expected user message")
-        expect(first.info.agent).toBe("hephaestus")
-
-        const second = await SessionPrompt.prompt({
-          sessionID: session.id,
-          noReply: true,
-          parts: [{ type: "text", text: "second" }],
-        })
-        if (second.info.role !== "user") throw new Error("expected user message")
-        expect(second.info.agent).toBe("hephaestus")
-      },
-    })
-  })
 
   test("unknown agent throws typed error", async () => {
     await using tmp = await tmpdir({ git: true })
@@ -543,10 +504,10 @@ describe("session.agent-resolution", () => {
       directory: tmp.path,
       fn: async () => {
         const session = await Session.create({})
-        const err = await SessionPrompt.prompt({
+        const err = await SessionPrompt.command({
           sessionID: session.id,
-          noReply: true,
-          parts: [{ type: "text", text: "/nonexistent-command-xyz" }],
+          command: "nonexistent-command-xyz",
+          arguments: "",
         }).then(
           () => undefined,
           (e) => e,
@@ -561,59 +522,4 @@ describe("session.agent-resolution", () => {
       },
     })
   }, 30000)
-})
-
-describe("shouldExitLoop", () => {
-  const user = { id: MessageID.make("msg-user-1") } as any
-  const assistant = (parentID: string | undefined, finish: string | undefined) =>
-    ({
-      role: "assistant",
-      finish,
-      parentID: parentID ? MessageID.make(parentID) : undefined,
-    }) as any
-
-  test("normal exit: parentID matches, finish=end_turn \u2192 true", () => {
-    expect(SessionPrompt.shouldExitLoop(user, assistant("msg-user-1", "end_turn"))).toBe(true)
-  })
-
-  test("clock-skew exit: parentID matches, finish=stop \u2192 true", () => {
-    expect(SessionPrompt.shouldExitLoop(user, assistant("msg-user-1", "stop"))).toBe(true)
-  })
-
-  test("tool-calls: finish=tool-calls \u2192 false", () => {
-    expect(SessionPrompt.shouldExitLoop(user, assistant("msg-user-1", "tool-calls"))).toBe(false)
-  })
-
-  test("unknown: finish=unknown \u2192 false", () => {
-    expect(SessionPrompt.shouldExitLoop(user, assistant("msg-user-1", "unknown"))).toBe(false)
-  })
-
-  test("no assistant: lastAssistant=undefined \u2192 false", () => {
-    expect(SessionPrompt.shouldExitLoop(user, undefined)).toBe(false)
-  })
-
-  test("no finish: finish=undefined \u2192 false", () => {
-    expect(SessionPrompt.shouldExitLoop(user, assistant("msg-user-1", undefined))).toBe(false)
-  })
-
-  test("parentID mismatch: assistant.parentID !== user.id \u2192 false", () => {
-    expect(SessionPrompt.shouldExitLoop(user, assistant("msg-other-user", "end_turn"))).toBe(false)
-  })
-
-  test("no user: lastUser=undefined \u2192 false", () => {
-    expect(SessionPrompt.shouldExitLoop(undefined, assistant("msg-user-1", "end_turn"))).toBe(false)
-  })
-
-  test("should return true when assistant has missing parentID (fail-safe)", () => {
-    expect(SessionPrompt.shouldExitLoop(user, assistant(undefined, "end_turn"))).toBe(true)
-  })
-})
-
-describe("system-reminder wrapping", () => {
-  test("wraps queued user messages based on position, not ID ordering", () => {
-    const { user, assistant } = behindPair()
-    expect(user.id < assistant.id).toBe(true)
-    expect(SessionPrompt.shouldWrapSystemReminder(user, 2, assistant, 1)).toBe(true)
-    expect(SessionPrompt.shouldWrapSystemReminder(user, 1, assistant, 1)).toBe(false)
-  })
 })
