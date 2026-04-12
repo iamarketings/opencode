@@ -1,4 +1,4 @@
-import { render, TimeToFirstDraw, useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { onBlur, onFocus, render, TimeToFirstDraw, useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { Clipboard } from "@tui/util/clipboard"
 import { Selection } from "@tui/util/selection"
 import { createCliRenderer, MouseButton, type CliRendererConfig } from "@opentui/core"
@@ -373,6 +373,20 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
       renderer.setTerminalTitle(`OC | ${route.data.id}`)
     }
   })
+
+  let focus: boolean | undefined
+  const publish = (focused: boolean) => {
+    if (focus === focused) return
+    focus = focused
+    sdk.client.tui
+      .publish({ body: { type: TuiEvent.FocusChanged.type, properties: { focused } } } as any)
+      .catch(() => {})
+  }
+
+  // assume focused on mount — no way to query focus state, only transitions (DECSET 1004)
+  onMount(() => publish(true))
+  onFocus(() => publish(true))
+  onBlur(() => publish(false))
 
   const args = useArgs()
   onMount(() => {
