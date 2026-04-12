@@ -3,6 +3,9 @@
   "name": "Material",
   "id": "material",
   "light": {
+    "seeds": {
+      "neutral": "#fafafa",
+      "primary": "#6182b8",
     "palette": {
       "neutral": "#fafafa",
       "ink": "#263238",
@@ -12,6 +15,24 @@
       "warning": "#ffb300",
       "error": "#e53935",
       "info": "#f4511e",
+      "interactive": "#6182b8",
+      "diffAdd": "#91b859",
+      "diffDelete": "#e53935"
+    },
+    "overrides": {
+      "background-base": "#fafafa",
+      "background-weak": "#f5f5f5",
+      "background-strong": "#e7e7e8",
+      "text-base": "#263238",
+      "text-weak": "#90a4ae",
+      "border-base": "#e0e0e0",
+      "border-strong-base": "#6182b8",
+      "syntax-string": "#91b859",
+      "syntax-primitive": "#f4511e",
+      "syntax-property": "#6182b8",
+      "syntax-type": "#ffb300",
+      "syntax-constant": "#90a4ae",
+      "syntax-info": "#90a4ae",
       "interactive": "#39adb5"
     },
     "overrides": {
@@ -40,6 +61,15 @@
       "markdown-list-enumeration": "#39adb5",
       "markdown-image": "#39adb5",
       "markdown-image-text": "#7c4dff",
+      "markdown-code-block": "#263238",
+      "surface-diff-add-base": "#e8f5e9",
+      "surface-diff-delete-base": "#ffebee"
+    }
+  },
+  "dark": {
+    "seeds": {
+      "neutral": "#263238",
+      "primary": "#82aaff",
       "markdown-code-block": "#263238"
     }
   },
@@ -53,6 +83,24 @@
       "warning": "#ffcb6b",
       "error": "#f07178",
       "info": "#ffcb6b",
+      "interactive": "#82aaff",
+      "diffAdd": "#c3e88d",
+      "diffDelete": "#f07178"
+    },
+    "overrides": {
+      "background-base": "#263238",
+      "background-weak": "#1e272c",
+      "background-strong": "#37474f",
+      "text-base": "#eeffff",
+      "text-weak": "#546e7a",
+      "border-base": "#37474f",
+      "border-strong-base": "#82aaff",
+      "syntax-string": "#c3e88d",
+      "syntax-primitive": "#ffcb6b",
+      "syntax-property": "#82aaff",
+      "syntax-type": "#ffcb6b",
+      "syntax-constant": "#546e7a",
+      "syntax-info": "#546e7a",
       "interactive": "#89ddff"
     },
     "overrides": {
@@ -81,6 +129,9 @@
       "markdown-list-enumeration": "#89ddff",
       "markdown-image": "#89ddff",
       "markdown-image-text": "#c792ea",
+      "markdown-code-block": "#eeffff",
+      "surface-diff-add-base": "#2e3c2b",
+      "surface-diff-delete-base": "#3c2b2b"
       "markdown-code-block": "#eeffff"
     }
   }

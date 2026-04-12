@@ -3,6 +3,31 @@
   "name": "Zenburn",
   "id": "zenburn",
   "light": {
+    "seeds": {
+      "neutral": "#ffffef",
+      "primary": "#5f7f8f",
+      "success": "#5f8f5f",
+      "warning": "#8f8f5f",
+      "error": "#8f5f5f",
+      "info": "#8f7f5f",
+      "interactive": "#5f7f8f",
+      "diffAdd": "#5f8f5f",
+      "diffDelete": "#8f5f5f"
+    },
+    "overrides": {
+      "background-base": "#ffffef",
+      "background-weak": "#f5f5e5",
+      "background-strong": "#ebebdb",
+      "text-base": "#3f3f3f",
+      "text-weak": "#6f6f6f",
+      "border-base": "#d0d0c0",
+      "border-strong-base": "#5f7f8f",
+      "syntax-string": "#8f5f5f",
+      "syntax-primitive": "#5f8f5f",
+      "syntax-property": "#5f7f8f",
+      "syntax-type": "#5f8f8f",
+      "syntax-constant": "#6f6f6f",
+      "syntax-info": "#6f6f6f",
     "palette": {
       "neutral": "#ffffef",
       "ink": "#3f3f3f",
@@ -39,6 +64,15 @@
       "markdown-list-enumeration": "#5f8f8f",
       "markdown-image": "#5f7f8f",
       "markdown-image-text": "#5f8f8f",
+      "markdown-code-block": "#3f3f3f",
+      "surface-diff-add-base": "#efffef",
+      "surface-diff-delete-base": "#ffefef"
+    }
+  },
+  "dark": {
+    "seeds": {
+      "neutral": "#3f3f3f",
+      "primary": "#8cd0d3",
       "markdown-code-block": "#3f3f3f"
     }
   },
@@ -52,6 +86,24 @@
       "warning": "#f0dfaf",
       "error": "#cc9393",
       "info": "#dfaf8f",
+      "interactive": "#8cd0d3",
+      "diffAdd": "#7f9f7f",
+      "diffDelete": "#cc9393"
+    },
+    "overrides": {
+      "background-base": "#3f3f3f",
+      "background-weak": "#4f4f4f",
+      "background-strong": "#5f5f5f",
+      "text-base": "#dcdccc",
+      "text-weak": "#9f9f9f",
+      "border-base": "#5f5f5f",
+      "border-strong-base": "#8cd0d3",
+      "syntax-string": "#cc9393",
+      "syntax-primitive": "#8fb28f",
+      "syntax-property": "#8cd0d3",
+      "syntax-type": "#93e0e3",
+      "syntax-constant": "#9f9f9f",
+      "syntax-info": "#9f9f9f",
       "diffAdd": "#8fb28f",
       "diffDelete": "#dca3a3"
     },
@@ -81,6 +133,9 @@
       "markdown-list-enumeration": "#93e0e3",
       "markdown-image": "#8cd0d3",
       "markdown-image-text": "#93e0e3",
+      "markdown-code-block": "#dcdccc",
+      "surface-diff-add-base": "#4f5f4f",
+      "surface-diff-delete-base": "#5f4f4f"
       "markdown-code-block": "#dcdccc"
     }
   }
