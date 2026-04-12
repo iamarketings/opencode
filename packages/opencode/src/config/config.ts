@@ -139,6 +139,17 @@ export namespace Config {
     return merged
   }
 
+  function mergePatch(target: Info, source: Info): Info {
+    const merged = mergeDeep(writable(target), writable(source))
+    if (source.provider && merged.provider) {
+      for (const [id, value] of Object.entries(source.provider)) {
+        if (!value) continue
+        merged.provider[id] = value
+      }
+    }
+    return merged
+  }
+
   export type InstallInput = {
     signal?: AbortSignal
     waitTick?: (input: { dir: string; attempt: number; delay: number; waited: number }) => void | Promise<void>
@@ -1155,6 +1166,20 @@ export namespace Config {
     }, input)
   }
 
+  function replaceProviderPatchJsonc(input: string, patch: Info): string {
+    if (!patch.provider) return input
+    return Object.entries(patch.provider).reduce((result, [id, value]) => {
+      if (!value) return result
+      const edits = modify(result, ["provider", id], value, {
+        formattingOptions: {
+          insertSpaces: true,
+          tabSize: 2,
+        },
+      })
+      return applyEdits(result, edits)
+    }, input)
+  }
+
   function writable(info: Info) {
     const { plugin_origins, ...next } = info
     return next
@@ -1565,9 +1590,7 @@ export namespace Config {
           const dir = yield* InstanceState.directory
           const file = path.join(dir, "config.json")
           const existing = yield* loadFile(file)
-          yield* fs
-            .writeFileString(file, JSON.stringify(mergeDeep(writable(existing), writable(config)), null, 2))
-            .pipe(Effect.orDie)
+          yield* fs.writeFileString(file, JSON.stringify(mergePatch(existing, config), null, 2)).pipe(Effect.orDie)
           yield* Effect.promise(() => Instance.dispose())
         })
 
@@ -1596,13 +1619,14 @@ export namespace Config {
           let next: Info
           if (!file.endsWith(".jsonc")) {
             const existing = parseConfig(before, file)
-            const merged = mergeDeep(writable(existing), input)
+            const merged = mergePatch(existing, config)
             yield* fs.writeFileString(file, JSON.stringify(merged, null, 2)).pipe(Effect.orDie)
             next = merged
           } else {
             const updated = patchJsonc(before, input)
-            next = parseConfig(updated, file)
-            yield* fs.writeFileString(file, updated).pipe(Effect.orDie)
+            const replaced = replaceProviderPatchJsonc(updated, input)
+            next = parseConfig(replaced, file)
+            yield* fs.writeFileString(file, replaced).pipe(Effect.orDie)
           }
 
           yield* invalidate()
