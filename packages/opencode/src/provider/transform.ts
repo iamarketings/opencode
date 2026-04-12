@@ -102,9 +102,9 @@ export namespace ProviderTransform {
       })
     }
     if (
-      model.providerID === "mistral" ||
-      model.api.id.toLowerCase().includes("mistral") ||
-      model.api.id.toLocaleLowerCase().includes("devstral")
+      ["codestral", "devstral", "mistral", "mixtral", "pixtral"].some(
+        (s) => model.providerID === s || model.api.id.toLowerCase().includes(s),
+      )
     ) {
       const scrub = (id: string) => {
         return id
