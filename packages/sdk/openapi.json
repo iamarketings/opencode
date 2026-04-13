@@ -4831,6 +4831,332 @@
         ]
       }
     },
+    "/usage": {
+      "get": {
+        "operationId": "usage.get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "directory",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "provider",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "refresh",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "command",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "modelProviderID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "showUsageProviderScope",
+            "schema": {
+              "type": "string",
+              "enum": ["current", "all"]
+            }
+          },
+          {
+            "in": "query",
+            "name": "showUsageValueMode",
+            "schema": {
+              "type": "string",
+              "enum": ["used", "remaining"]
+            }
+          }
+        ],
+        "summary": "Get usage",
+        "description": "Fetch usage limits for authenticated providers.",
+        "responses": {
+          "200": {
+            "description": "Usage response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "provider": {
+                            "type": "string"
+                          },
+                          "displayName": {
+                            "type": "string"
+                          },
+                          "snapshot": {
+                            "type": "object",
+                            "properties": {
+                              "primary": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "usedPercent": {
+                                        "type": "number"
+                                      },
+                                      "windowMinutes": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "resetsAt": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": ["usedPercent", "windowMinutes", "resetsAt"]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "secondary": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "usedPercent": {
+                                        "type": "number"
+                                      },
+                                      "windowMinutes": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "resetsAt": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": ["usedPercent", "windowMinutes", "resetsAt"]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "tertiary": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "usedPercent": {
+                                        "type": "number"
+                                      },
+                                      "windowMinutes": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "resetsAt": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": ["usedPercent", "windowMinutes", "resetsAt"]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "credits": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "hasCredits": {
+                                        "type": "boolean"
+                                      },
+                                      "unlimited": {
+                                        "type": "boolean"
+                                      },
+                                      "balance": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "total": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "used": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "remaining": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": ["hasCredits", "unlimited", "balance"]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "planType": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "guest",
+                                      "free",
+                                      "go",
+                                      "plus",
+                                      "pro",
+                                      "free_workspace",
+                                      "team",
+                                      "business",
+                                      "education",
+                                      "quorum",
+                                      "k12",
+                                      "enterprise",
+                                      "edu"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "updatedAt": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["primary", "secondary", "tertiary", "credits", "planType", "updatedAt"]
+                          }
+                        },
+                        "required": ["provider", "displayName", "snapshot"]
+                      }
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "provider": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["provider", "message"]
+                      }
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": ["used", "remaining"]
+                    }
+                  },
+                  "required": ["entries"]
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@opencode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.usage.get({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/provider": {
       "get": {
         "operationId": "provider.list",
@@ -8508,6 +8834,226 @@
         },
         "required": ["type", "properties"]
       },
+      "Event.usage.updated": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "usage.updated"
+          },
+          "properties": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "type": "string"
+              },
+              "snapshot": {
+                "type": "object",
+                "properties": {
+                  "primary": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "usedPercent": {
+                            "type": "number"
+                          },
+                          "windowMinutes": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "resetsAt": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["usedPercent", "windowMinutes", "resetsAt"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "secondary": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "usedPercent": {
+                            "type": "number"
+                          },
+                          "windowMinutes": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "resetsAt": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["usedPercent", "windowMinutes", "resetsAt"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tertiary": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "usedPercent": {
+                            "type": "number"
+                          },
+                          "windowMinutes": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "resetsAt": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["usedPercent", "windowMinutes", "resetsAt"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "credits": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "hasCredits": {
+                            "type": "boolean"
+                          },
+                          "unlimited": {
+                            "type": "boolean"
+                          },
+                          "balance": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "total": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "used": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "remaining": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["hasCredits", "unlimited", "balance"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "planType": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "guest",
+                          "free",
+                          "go",
+                          "plus",
+                          "pro",
+                          "free_workspace",
+                          "team",
+                          "business",
+                          "education",
+                          "quorum",
+                          "k12",
+                          "enterprise",
+                          "edu"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "updatedAt": {
+                    "type": "number"
+                  }
+                },
+                "required": ["primary", "secondary", "tertiary", "credits", "planType", "updatedAt"]
+              }
+            },
+            "required": ["provider", "snapshot"]
+          }
+        },
+        "required": ["type", "properties"]
+      },
       "OutputFormatText": {
         "type": "object",
         "properties": {
@@ -9987,6 +10533,9 @@
           },
           {
             "$ref": "#/components/schemas/Event.workspace.status"
+          },
+          {
+            "$ref": "#/components/schemas/Event.usage.updated"
           },
           {
             "$ref": "#/components/schemas/Event.message.updated"
@@ -11504,6 +12053,9 @@
             "type": "string"
           },
           "access": {
+            "type": "string"
+          },
+          "usage": {
             "type": "string"
           },
           "expires": {

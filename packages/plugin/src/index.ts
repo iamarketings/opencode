@@ -141,8 +141,9 @@ export type AuthOAuthResult = { url: string; instructions: string } & (
                 refresh: string
                 access: string
                 expires: number
-                accountId?: string
+                usage?: string
                 enterpriseUrl?: string
+                accountId?: string
               }
             | { key: string }
           ))
@@ -162,8 +163,9 @@ export type AuthOAuthResult = { url: string; instructions: string } & (
                 refresh: string
                 access: string
                 expires: number
-                accountId?: string
+                usage?: string
                 enterpriseUrl?: string
+                accountId?: string
               }
             | { key: string }
           ))

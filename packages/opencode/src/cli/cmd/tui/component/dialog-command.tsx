@@ -26,6 +26,7 @@ export type CommandOption = DialogSelectOption<string> & {
   keybind?: string
   suggested?: boolean
   slash?: Slash
+  slashDescription?: string
   hidden?: boolean
   enabled?: boolean
 }
@@ -89,7 +90,7 @@ function init() {
         if (!slash) return []
         return {
           display: "/" + slash.name,
-          description: option.description ?? option.title,
+          description: option.slashDescription ?? option.description ?? option.title,
           aliases: slash.aliases?.map((alias) => "/" + alias),
           onSelect: () => result.trigger(option.value),
         }

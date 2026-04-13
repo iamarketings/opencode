@@ -23,6 +23,14 @@ export const TuiOptions = z.object({
     .optional()
     .describe("Control diff rendering style: 'auto' adapts to terminal width, 'stacked' always shows single column"),
   mouse: z.boolean().optional().describe("Enable or disable mouse capture (default: true)"),
+  show_usage_provider_scope: z
+    .enum(["current", "all"])
+    .optional()
+    .describe("Show usage for the current provider or all providers"),
+  show_usage_value_mode: z
+    .enum(["used", "remaining"])
+    .optional()
+    .describe("Show usage percentages as used or remaining"),
 })
 
 export const TuiInfo = z
