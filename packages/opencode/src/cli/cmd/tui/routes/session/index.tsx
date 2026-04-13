@@ -226,6 +226,9 @@ export function Session() {
     if (seeded || !route.initialPrompt || !r) return
     seeded = true
     r.set(route.initialPrompt)
+    if (route.autoSubmit && route.initialPrompt.input) {
+      r.submit()
+    }
   }
   const keybind = useKeybind()
   const dialog = useDialog()
