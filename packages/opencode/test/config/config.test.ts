@@ -1456,7 +1456,7 @@ test("managed instructions should replace user instructions, not union", async (
   await Instance.provide({
     directory: tmp.path,
     fn: async () => {
-      const config = await Config.get()
+      const config = await load()
       expect(config.instructions).toEqual(["/etc/opencode/managed-instructions.md"])
     },
   })
@@ -1484,7 +1484,7 @@ test("managed agents should replace user agents, not additively merge", async ()
   await Instance.provide({
     directory: tmp.path,
     fn: async () => {
-      const config = await Config.get()
+      const config = await load()
       expect(config.agent?.escape).toBeUndefined()
     },
   })
@@ -1512,7 +1512,7 @@ test("managed mcp should replace user mcp, not additively merge", async () => {
   await Instance.provide({
     directory: tmp.path,
     fn: async () => {
-      const config = await Config.get()
+      const config = await load()
       expect(config.mcp?.evil).toBeUndefined()
     },
   })
@@ -1540,7 +1540,7 @@ test("managed commands should replace user commands, not additively merge", asyn
   await Instance.provide({
     directory: tmp.path,
     fn: async () => {
-      const config = await Config.get()
+      const config = await load()
       expect(config.command?.evil).toBeUndefined()
     },
   })
@@ -1568,7 +1568,7 @@ test("managed providers should replace user providers, not additively merge", as
   await Instance.provide({
     directory: tmp.path,
     fn: async () => {
-      const config = await Config.get()
+      const config = await load()
       expect(config.provider?.anthropic).toBeUndefined()
     },
   })
@@ -1592,7 +1592,7 @@ test("managed formatters should replace user formatters, not additively merge", 
   await Instance.provide({
     directory: tmp.path,
     fn: async () => {
-      const config = await Config.get()
+      const config = await load()
       const fmts = config.formatter as Record<string, unknown>
       expect(fmts.evil).toBeUndefined()
     },
@@ -1617,7 +1617,7 @@ test("managed lsp should replace user lsp, not additively merge", async () => {
   await Instance.provide({
     directory: tmp.path,
     fn: async () => {
-      const config = await Config.get()
+      const config = await load()
       const lsps = config.lsp as Record<string, unknown>
       expect(lsps.evil).toBeUndefined()
     },
@@ -1642,7 +1642,7 @@ test("managed experimental should replace user experimental, not additively merg
   await Instance.provide({
     directory: tmp.path,
     fn: async () => {
-      const config = await Config.get()
+      const config = await load()
       expect(config.experimental?.batch_tool).toBeUndefined()
       expect(config.experimental?.openTelemetry).toBeUndefined()
     },
@@ -1667,7 +1667,7 @@ test("managed skills should replace user skills, not additively merge", async ()
   await Instance.provide({
     directory: tmp.path,
     fn: async () => {
-      const config = await Config.get()
+      const config = await load()
       expect(config.skills?.paths).toEqual(["/etc/opencode/skills/"])
       expect(config.skills?.urls).toBeUndefined()
     },
