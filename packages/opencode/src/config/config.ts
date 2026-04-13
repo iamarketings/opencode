@@ -140,34 +140,37 @@ export namespace Config {
 
     let result: Info = {}
 
-    if (existsSync(baseFile)) {
-      try {
-        const text = await fsNode.readFile(baseFile, "utf-8")
-        result = parseConfig(text, baseFile)
-        log.info("loaded managed settings", { path: baseFile })
-      } catch (err) {
+    try {
+      const text = await fsNode.readFile(baseFile, "utf-8")
+      result = parseConfig(text, baseFile)
+      log.info("loaded managed settings", { path: baseFile })
+    } catch (err: any) {
+      if (err.code !== "ENOENT") {
         log.warn("failed to parse managed-settings.json", { path: baseFile, error: String(err) })
       }
     }
 
-    if (existsSync(dropinDir)) {
-      let entries: string[]
-      try {
-        entries = await fsNode.readdir(dropinDir)
-      } catch {
-        return result
+    let entries: string[] = []
+    try {
+      entries = await fsNode.readdir(dropinDir)
+    } catch (err: any) {
+      if (err.code !== "ENOENT" && err.code !== "ENOTDIR") {
+        log.warn("failed to read managed-settings.d", { path: dropinDir, error: String(err) })
       }
+      return result
+    }
 
-      const fragments = entries.filter((name) => name.endsWith(".json") && !name.startsWith(".")).sort()
+    const fragments = entries.filter((name) => name.endsWith(".json") && !name.startsWith(".")).sort()
 
-      for (const name of fragments) {
-        const fragPath = path.join(dropinDir, name)
-        try {
-          const text = await fsNode.readFile(fragPath, "utf-8")
-          const parsed = parseConfig(text, fragPath)
-          result = mergeConfigConcatArrays(result, parsed)
-          log.info("loaded managed settings fragment", { path: fragPath })
-        } catch (err) {
+    for (const name of fragments) {
+      const fragPath = path.join(dropinDir, name)
+      try {
+        const text = await fsNode.readFile(fragPath, "utf-8")
+        const parsed = parseConfig(text, fragPath)
+        result = mergeConfigConcatArrays(result, parsed)
+        log.info("loaded managed settings fragment", { path: fragPath })
+      } catch (err: any) {
+        if (err.code !== "ENOENT") {
           log.warn("failed to parse managed settings fragment", { path: fragPath, error: String(err) })
         }
       }
