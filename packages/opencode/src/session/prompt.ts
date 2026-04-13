@@ -950,7 +950,11 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       })
 
       const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (input: PromptInput) {
-        const agentName = input.agent || (yield* agents.defaultAgent())
+        const agentName = input.agent || (yield* Effect.promise(async () => {
+          for await (const item of MessageV2.stream(input.sessionID)) {
+            if (item.info.role === "user" && item.info.agent) return item.info.agent
+          }
+        })) || (yield* agents.defaultAgent())
         const ag = yield* agents.get(agentName)
         if (!ag) {
           const available = (yield* agents.list()).filter((a) => !a.hidden).map((a) => a.name)
