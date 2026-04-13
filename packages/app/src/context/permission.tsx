@@ -10,6 +10,8 @@ import { decode64 } from "@/utils/base64"
 import {
   acceptKey,
   directoryAcceptKey,
+  globalAcceptKey,
+  isGlobalAutoAccepting,
   isDirectoryAutoAccepting,
   autoRespondsPermission,
 } from "./permission-auto-respond"
@@ -147,6 +149,10 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       return isDirectoryAutoAccepting(store.autoAccept, directory)
     }
 
+    function isAutoAcceptingGlobal() {
+      return isGlobalAutoAccepting(store.autoAccept)
+    }
+
     function shouldAutoRespond(permission: PermissionRequest, directory?: string) {
       const session = directory ? globalSync.child(directory, { bootstrap: false })[0].session : []
       return autoRespondsPermission(store.autoAccept, session, permission, directory)
@@ -200,6 +206,22 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       )
     }
 
+    function enableGlobal() {
+      setStore(
+        produce((draft) => {
+          draft.autoAccept[globalAcceptKey()] = true
+        }),
+      )
+    }
+
+    function disableGlobal() {
+      setStore(
+        produce((draft) => {
+          draft.autoAccept[globalAcceptKey()] = false
+        }),
+      )
+    }
+
     function enable(sessionID: string, directory: string) {
       const key = acceptKey(sessionID, directory)
       const version = bumpEnableVersion(sessionID, directory)
@@ -244,6 +266,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       },
       isAutoAccepting,
       isAutoAcceptingDirectory,
+      isAutoAcceptingGlobal,
       toggleAutoAccept(sessionID: string, directory: string) {
         if (isAutoAccepting(sessionID, directory)) {
           disable(sessionID, directory)
@@ -258,6 +281,13 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
           return
         }
         enableDirectory(directory)
+      },
+      toggleAutoAcceptGlobal() {
+        if (isAutoAcceptingGlobal()) {
+          disableGlobal()
+          return
+        }
+        enableGlobal()
       },
       enableAutoAccept(sessionID: string, directory: string) {
         if (isAutoAccepting(sessionID, directory)) return

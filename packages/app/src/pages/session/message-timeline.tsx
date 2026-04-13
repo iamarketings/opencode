@@ -24,6 +24,7 @@ import { useDialog } from "@opencode-ai/ui/context/dialog"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { useLanguage } from "@/context/language"
 import { useSessionKey } from "@/pages/session/session-layout"
+import { useSessionTitleCommand } from "@/pages/session/session-title-command"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
@@ -467,6 +468,8 @@ export function MessageTimeline(props: {
       titleRef?.select()
     })
   }
+
+  useSessionTitleCommand({ sessionID, open: openTitleEditor })
 
   const closeTitleEditor = () => {
     if (titleMutation.isPending) return
