@@ -24,6 +24,7 @@ import { Snapshot } from "@/snapshot"
 import { ProjectID } from "../project/schema"
 import { WorkspaceID } from "../control-plane/schema"
 import { SessionID, MessageID, PartID } from "./schema"
+import { ModelID, ProviderID } from "@/provider/schema"
 
 import type { Provider } from "@/provider/provider"
 import { Permission } from "@/permission"
@@ -226,6 +227,43 @@ export namespace Session {
       z.object({
         sessionID: SessionID.zod.optional(),
         error: MessageV2.Assistant.shape.error,
+      }),
+    ),
+    SubagentStarted: BusEvent.define(
+      "session.subagent.started",
+      z.object({
+        sessionID: SessionID.zod,
+        parentID: SessionID.zod,
+        agent: z.string(),
+        description: z.string(),
+        model: z.object({
+          modelID: ModelID.zod,
+          providerID: ProviderID.zod,
+        }),
+        time: z.object({ start: z.number() }),
+      }),
+    ),
+    SubagentStopped: BusEvent.define(
+      "session.subagent.stopped",
+      z.object({
+        sessionID: SessionID.zod,
+        parentID: SessionID.zod,
+        agent: z.string(),
+        description: z.string(),
+        model: z.object({
+          modelID: ModelID.zod,
+          providerID: ProviderID.zod,
+        }),
+        time: z.object({ start: z.number(), end: z.number() }),
+        tokens: z.object({
+          input: z.number(),
+          output: z.number(),
+          reasoning: z.number(),
+          cache: z.object({ read: z.number(), write: z.number() }),
+        }),
+        cost: z.number(),
+        status: z.enum(["completed", "cancelled", "failed"]),
+        error: z.string().optional(),
       }),
     ),
   }
