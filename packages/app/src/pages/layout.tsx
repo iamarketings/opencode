@@ -1937,18 +1937,15 @@ export default function Layout(props: ParentProps) {
 
     if (!created?.directory) return
 
+    WorktreeState.pending(created.directory)
+    setBusy(created.directory, true)
+
     setWorkspaceName(created.directory, created.branch, project.id, created.branch)
 
     const local = project.worktree
     const key = workspaceKey(created.directory)
     const root = workspaceKey(local)
 
-    setBusy(created.directory, true)
-    WorktreeState.pending(created.directory)
-    setStore("workspaceExpanded", key, true)
-    if (key !== created.directory) {
-      setStore("workspaceExpanded", created.directory, true)
-    }
     setStore("workspaceOrder", project.worktree, (prev) => {
       const existing = prev ?? []
       const next = existing.filter((item) => {
@@ -1957,6 +1954,32 @@ export default function Layout(props: ParentProps) {
       })
       return [created.directory, ...next]
     })
+
+    const state = await WorktreeState.wait(created.directory)
+    if (state.status === "failed") {
+      setBusy(created.directory, false)
+      setStore("workspaceExpanded", key, false)
+      if (key !== created.directory) {
+        setStore("workspaceExpanded", created.directory, false)
+      }
+      setStore(
+        "workspaceName",
+        produce((draft) => {
+          delete draft[key]
+        }),
+      )
+      setStore("workspaceOrder", project.worktree, (prev) => (prev ?? []).filter((item) => item !== created.directory))
+      showToast({
+        title: language.t("workspace.create.failed.title"),
+        description: state.message,
+      })
+      return
+    }
+
+    setStore("workspaceExpanded", key, true)
+    if (key !== created.directory) {
+      setStore("workspaceExpanded", created.directory, true)
+    }
 
     globalSync.child(created.directory)
     navigateWithSidebarReset(`/${base64Encode(created.directory)}/session`)
