@@ -210,6 +210,7 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
   const sync = useSync()
   const exit = useExit()
   const promptRef = usePromptRef()
+  const [consoleVisible, setConsoleVisible] = createSignal(false)
   const routes: RouteMap = new Map()
   const [routeRev, setRouteRev] = createSignal(0)
   const routeView = (name: string) => {
@@ -656,11 +657,12 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
       },
     },
     {
-      title: "Toggle console",
+      title: consoleVisible() ? "Hide console" : "Show console",
       category: "System",
       value: "app.console",
       onSelect: (dialog) => {
         renderer.console.toggle()
+        setConsoleVisible((prev) => !prev)
         dialog.clear()
       },
     },
