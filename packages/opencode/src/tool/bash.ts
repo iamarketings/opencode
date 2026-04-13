@@ -16,9 +16,10 @@ import { Shell } from "@/shell/shell"
 import { BashArity } from "@/permission/arity"
 import { Truncate } from "./truncate"
 import { Plugin } from "@/plugin"
-import { Effect, Stream } from "effect"
+import { Cause, Effect, Exit, Stream } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
+import { SandboxSpawn } from "@/sandbox/spawn"
 
 const MAX_METADATA_LENGTH = 30_000
 const DEFAULT_TIMEOUT = Flag.OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS || 2 * 60 * 1000
@@ -77,6 +78,14 @@ type Scan = {
 }
 
 export const log = Log.create({ service: "bash-tool" })
+
+function args(shell: string, command: string) {
+  const name = (process.platform === "win32" ? path.win32.basename(shell, ".exe") : path.basename(shell)).toLowerCase()
+  if (name === "powershell" || name === "pwsh") return ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command]
+  if (name === "zsh") return ["-f", "-c", command]
+  if (name === "bash") return ["--noprofile", "--norc", "-c", command]
+  return ["-c", command]
+}
 
 const resolveWasm = (asset: string) => {
   if (asset.startsWith("file://")) return fileURLToPath(asset)
@@ -243,23 +252,76 @@ const ask = Effect.fn("BashTool.ask")(function* (ctx: Tool.Context, scan: Scan) 
   })
 })
 
-function cmd(shell: string, name: string, command: string, cwd: string, env: NodeJS.ProcessEnv) {
-  if (process.platform === "win32" && PS.has(name)) {
-    return ChildProcess.make(shell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
-      cwd,
-      env,
-      stdin: "ignore",
-      detached: false,
-    })
-  }
-
-  return ChildProcess.make(command, [], {
-    shell,
+function raw(shell: string, command: string, cwd: string, env: NodeJS.ProcessEnv) {
+  return ChildProcess.make(shell, args(shell, command), {
     cwd,
     env,
     stdin: "ignore",
     detached: process.platform !== "win32",
   })
+}
+
+async function cmd(
+  shell: string,
+  name: string,
+  command: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  cfg: SandboxSpawn.Settings,
+) {
+  const root = Instance.worktree === "/" ? Instance.directory : Instance.worktree
+  const sandbox = await SandboxSpawn.resolve(
+    {
+      cwd,
+      project_root: Instance.directory,
+      worktree_root: root,
+    },
+    cfg,
+  )
+  const plain = raw(shell, command, cwd, env)
+
+  if (sandbox.active && sandbox.profile) {
+    const wrap = SandboxSpawn.wrap({
+      profile: sandbox.profile,
+      file: shell,
+      args: args(shell, command),
+    })
+    return {
+      proc: ChildProcess.make(wrap.file, wrap.args, {
+        cwd,
+        env,
+        stdin: "ignore",
+        detached: process.platform !== "win32",
+      }),
+      plain,
+      sandbox,
+    }
+  }
+
+  if (process.platform === "win32" && PS.has(name)) {
+    return {
+      proc: ChildProcess.make(shell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
+        cwd,
+        env,
+        stdin: "ignore",
+        detached: false,
+      }),
+      plain,
+      sandbox,
+    }
+  }
+
+  return {
+    proc: ChildProcess.make(command, [], {
+      shell,
+      cwd,
+      env,
+      stdin: "ignore",
+      detached: process.platform !== "win32",
+    }),
+    plain,
+    sandbox,
+  }
 }
 
 const parser = lazy(async () => {
@@ -289,6 +351,33 @@ const parser = lazy(async () => {
   return { bash, ps }
 })
 
+export async function commandFamilies(cmd: string): Promise<string[]> {
+  const tree = await parser().then((p) => p.bash.parse(cmd))
+  if (!tree) return [cmd]
+  const result = new Set<string>()
+  for (const node of tree.rootNode.descendantsOfType("command")) {
+    if (!node) continue
+    const tokens: string[] = []
+    for (let i = 0; i < node.childCount; i++) {
+      const child = node.child(i)
+      if (!child) continue
+      if (
+        child.type !== "command_name" &&
+        child.type !== "word" &&
+        child.type !== "string" &&
+        child.type !== "raw_string" &&
+        child.type !== "concatenation"
+      )
+        continue
+      tokens.push(child.text)
+    }
+    if (tokens.length && tokens[0] !== "cd") {
+      result.add(BashArity.prefix(tokens).join(" ") + " *")
+    }
+  }
+  return result.size > 0 ? Array.from(result) : [cmd]
+}
+
 // TODO: we may wanna rename this tool so it works better on other shells
 export const BashTool = Tool.define(
   "bash",
@@ -296,6 +385,7 @@ export const BashTool = Tool.define(
     const spawner = yield* ChildProcessSpawner
     const fs = yield* AppFileSystem.Service
     const plugin = yield* Plugin.Service
+    const sandbox = yield* Effect.promise(() => SandboxSpawn.settings())
 
     const cygpath = Effect.fn("BashTool.cygpath")(function* (shell: string, text: string) {
       const lines = yield* spawner
@@ -326,7 +416,13 @@ export const BashTool = Tool.define(
       return yield* resolvePath(next, cwd, shell)
     })
 
-    const collect = Effect.fn("BashTool.collect")(function* (root: Node, cwd: string, ps: boolean, shell: string) {
+    const collect = Effect.fn("BashTool.collect")(function* (
+      root: Node,
+      cwd: string,
+      ps: boolean,
+      shell: string,
+      deny: string[],
+    ) {
       const scan: Scan = {
         dirs: new Set<string>(),
         patterns: new Set<string>(),
@@ -336,6 +432,10 @@ export const BashTool = Tool.define(
       for (const node of commands(root)) {
         const command = parts(node)
         const tokens = command.map((item) => item.text)
+        const blocked = SandboxSpawn.excluded(tokens, deny)
+        if (blocked) {
+          throw new SandboxSpawn.CommandError(blocked.command, blocked.rule)
+        }
         const cmd = ps ? tokens[0]?.toLowerCase() : tokens[0]
 
         if (cmd && FILES.has(cmd)) {
@@ -374,16 +474,17 @@ export const BashTool = Tool.define(
         shell: string
         name: string
         command: string
+        source: string
+        detail?: string
         cwd: string
         env: NodeJS.ProcessEnv
         timeout: number
         description: string
+        cfg: SandboxSpawn.Settings
       },
       ctx: Tool.Context,
     ) {
       let output = ""
-      let expired = false
-      let aborted = false
 
       yield* ctx.metadata({
         metadata: {
@@ -392,53 +493,176 @@ export const BashTool = Tool.define(
         },
       })
 
-      const code: number | null = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const handle = yield* spawner.spawn(cmd(input.shell, input.name, input.command, input.cwd, input.env))
+      const launch = yield* Effect.promise(() =>
+        cmd(input.shell, input.name, input.command, input.cwd, input.env, input.cfg),
+      )
 
-          yield* Effect.forkScoped(
-            Stream.runForEach(Stream.decodeText(handle.all), (chunk) => {
-              output += chunk
-              return ctx.metadata({
-                metadata: {
-                  output: preview(output),
-                  description: input.description,
-                },
-              })
-            }),
-          )
+      const exec = Effect.fnUntraced(function* (proc: ReturnType<typeof ChildProcess.make>) {
+        let stderr = ""
+        let expired = false
+        let aborted = false
 
-          const abort = Effect.callback<void>((resume) => {
-            if (ctx.abort.aborted) return resume(Effect.void)
-            const handler = () => resume(Effect.void)
-            ctx.abort.addEventListener("abort", handler, { once: true })
-            return Effect.sync(() => ctx.abort.removeEventListener("abort", handler))
+        const code: number | null = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const handle = yield* spawner.spawn(proc)
+
+            yield* Effect.forkScoped(
+              Stream.runForEach(Stream.decodeText(handle.stdout), (chunk) => {
+                output += chunk
+                return ctx.metadata({
+                  metadata: {
+                    output: preview(output),
+                    description: input.description,
+                  },
+                })
+              }),
+            )
+            yield* Effect.forkScoped(
+              Stream.runForEach(Stream.decodeText(handle.stderr), (chunk) => {
+                stderr += chunk
+                output += chunk
+                return ctx.metadata({
+                  metadata: {
+                    output: preview(output),
+                    description: input.description,
+                  },
+                })
+              }),
+            )
+
+            const abort = Effect.callback<void>((resume) => {
+              if (ctx.abort.aborted) return resume(Effect.void)
+              const handler = () => resume(Effect.void)
+              ctx.abort.addEventListener("abort", handler, { once: true })
+              return Effect.sync(() => ctx.abort.removeEventListener("abort", handler))
+            })
+
+            const timeout = Effect.sleep(`${input.timeout + 100} millis`)
+
+            const exit = yield* Effect.raceAll([
+              handle.exitCode.pipe(Effect.map((code) => ({ kind: "exit" as const, code }))),
+              abort.pipe(Effect.map(() => ({ kind: "abort" as const, code: null }))),
+              timeout.pipe(Effect.map(() => ({ kind: "timeout" as const, code: null }))),
+            ])
+
+            if (exit.kind === "abort") {
+              aborted = true
+              yield* handle.kill({ forceKillAfter: "3 seconds" }).pipe(Effect.orDie)
+            }
+            if (exit.kind === "timeout") {
+              expired = true
+              yield* handle.kill({ forceKillAfter: "3 seconds" }).pipe(Effect.orDie)
+            }
+
+            return exit.kind === "exit" ? exit.code : null
+          }),
+        ).pipe(Effect.orDie)
+
+        return {
+          code,
+          stderr,
+          timedOut: expired,
+          aborted,
+        }
+      })
+
+      let retried = false
+      let proactive = false
+      let rejected = false
+      let asked = false
+      const unsandboxed = input.cfg.allow_unsandboxed_retry
+        ? yield* Effect.promise(() => commandFamilies(input.command))
+        : []
+
+      if (input.command !== input.source && input.cfg.allow_unsandboxed_retry && launch.sandbox.active) {
+        asked = true
+        const exit = yield* ctx
+          .ask({
+            permission: "bash:unsandboxed",
+            patterns: unsandboxed,
+            always: unsandboxed,
+            metadata: {
+              reason: "explicit_request" satisfies SandboxSpawn.UnsandboxedReason,
+              detail: input.detail,
+              command: input.command,
+            },
           })
+          .pipe(Effect.exit)
+        if (Exit.isSuccess(exit)) {
+          proactive = true
+        } else {
+          rejected = true
+          log.info("proactive unsandboxed request rejected", { error: Cause.squash(exit.cause) })
+        }
+      }
 
-          const timeout = Effect.sleep(`${input.timeout + 100} millis`)
+      let reason: SandboxSpawn.RetryReason | undefined
+      let result: { code: number | null; stderr: string; timedOut: boolean; aborted: boolean }
+      const first = yield* exec(proactive ? launch.plain : launch.proc).pipe(Effect.exit)
+      if (Exit.isFailure(first)) {
+        const error = Cause.squash(first.cause)
+        if (rejected && !proactive && launch.sandbox.active) {
+          const message = error instanceof Error ? error.message : String(error)
+          throw new Error(
+            `Explicit unsandboxed request was rejected; sandboxed fallback failed before command start: ${message}`,
+            error instanceof Error ? { cause: error } : undefined,
+          )
+        }
+        return yield* Effect.failCause(first.cause)
+      }
+      result = first.value
 
-          const exit = yield* Effect.raceAll([
-            handle.exitCode.pipe(Effect.map((code) => ({ kind: "exit" as const, code }))),
-            abort.pipe(Effect.map(() => ({ kind: "abort" as const, code: null }))),
-            timeout.pipe(Effect.map(() => ({ kind: "timeout" as const, code: null }))),
-          ])
+      if (!proactive) {
+        reason = SandboxSpawn.retryReason({
+          active: launch.sandbox.active,
+          code: result.code ?? 1,
+          stderr: result.stderr,
+          allow_network: launch.sandbox.diag.allow_network,
+          command: input.command,
+        })
+      }
 
-          if (exit.kind === "abort") {
-            aborted = true
-            yield* handle.kill({ forceKillAfter: "3 seconds" }).pipe(Effect.orDie)
-          }
-          if (exit.kind === "timeout") {
-            expired = true
-            yield* handle.kill({ forceKillAfter: "3 seconds" }).pipe(Effect.orDie)
-          }
-
-          return exit.kind === "exit" ? exit.code : null
-        }),
-      ).pipe(Effect.orDie)
+      if (input.cfg.allow_unsandboxed_retry && !asked && !result.timedOut && !result.aborted && reason) {
+        asked = true
+        const exit = yield* ctx
+          .ask({
+            permission: "bash:unsandboxed",
+            patterns: unsandboxed,
+            always: unsandboxed,
+            metadata: {
+              reason,
+              command: input.command,
+            },
+          })
+          .pipe(Effect.exit)
+        if (Exit.isSuccess(exit)) {
+          retried = true
+          output = ""
+          yield* ctx.metadata({
+            metadata: {
+              output: "",
+              description: input.description,
+            },
+          })
+          result = yield* exec(launch.plain)
+        } else {
+          log.info("unsandboxed retry rejected", { error: Cause.squash(exit.cause) })
+        }
+      }
 
       const meta: string[] = []
-      if (expired) meta.push(`bash tool terminated command after exceeding timeout ${input.timeout} ms`)
-      if (aborted) meta.push("User aborted the command")
+      if (rejected) {
+        meta.push("Explicit unsandboxed request was rejected; command ran in sandbox")
+      }
+      if (retried) {
+        meta.push(
+          reason === "possible_network_sandbox_denial"
+            ? "Retried command without sandbox after a possible network-related sandbox failure"
+            : "Retried command without sandbox after sandbox denial",
+        )
+      }
+      if (result.timedOut) meta.push(`bash tool terminated command after exceeding timeout ${input.timeout} ms`)
+      if (result.aborted) meta.push("User aborted the command")
       if (meta.length > 0) {
         output += "\n\n<bash_metadata>\n" + meta.join("\n") + "\n</bash_metadata>"
       }
@@ -447,7 +671,7 @@ export const BashTool = Tool.define(
         title: input.description,
         metadata: {
           output: preview(output),
-          exit: code,
+          exit: result.code,
           description: input.description,
         },
         output,
@@ -470,10 +694,18 @@ export const BashTool = Tool.define(
             .replaceAll("${shell}", name)
             .replaceAll("${chaining}", chain)
             .replaceAll("${maxLines}", String(Truncate.MAX_LINES))
-            .replaceAll("${maxBytes}", String(Truncate.MAX_BYTES)),
+            .replaceAll("${maxBytes}", String(Truncate.MAX_BYTES))
+            .replaceAll(
+              "${unsandboxed}",
+              sandbox.allow_unsandboxed_retry
+                ? "\n\nIf you know a command needs to run outside the sandbox before the first attempt, put `# opencode:unsandboxed <reason>` on the first non-empty line of the command. This asks for the separate `bash:unsandboxed` permission before execution while keeping the normal bash tool schema unchanged."
+                : "",
+            ),
           parameters: Parameters,
           execute: (params: z.infer<typeof Parameters>, ctx: Tool.Context) =>
             Effect.gen(function* () {
+              const request = SandboxSpawn.directive(params.command)
+              const command = request.command
               const cwd = params.workdir
                 ? yield* resolvePath(params.workdir, Instance.directory, shell)
                 : Instance.directory
@@ -481,9 +713,10 @@ export const BashTool = Tool.define(
                 throw new Error(`Invalid timeout value: ${params.timeout}. Timeout must be a positive number.`)
               }
               const timeout = params.timeout ?? DEFAULT_TIMEOUT
+              const cfg = yield* Effect.promise(() => SandboxSpawn.settings())
               const ps = PS.has(name)
-              const root = yield* parse(params.command, ps)
-              const scan = yield* collect(root, cwd, ps, shell)
+              const root = yield* parse(command, ps)
+              const scan = yield* collect(root, cwd, ps, shell, cfg.excluded_commands)
               if (!Instance.containsPath(cwd)) scan.dirs.add(cwd)
               yield* ask(ctx, scan)
 
@@ -491,11 +724,14 @@ export const BashTool = Tool.define(
                 {
                   shell,
                   name,
-                  command: params.command,
+                  command,
+                  source: params.command,
+                  detail: request.detail,
                   cwd,
                   env: yield* shellEnv(ctx, cwd),
                   timeout,
                   description: params.description,
+                  cfg,
                 },
                 ctx,
               )

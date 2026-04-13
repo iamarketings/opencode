@@ -49,6 +49,8 @@ import { InstanceState } from "@/effect/instance-state"
 import { makeRuntime } from "@/effect/run-service"
 import { TaskTool, type TaskPromptOps } from "@/tool/task"
 import { SessionRunState } from "./run-state"
+import { SandboxSpawn } from "@/sandbox/spawn"
+import { commandFamilies } from "@/tool/bash"
 
 // @ts-ignore
 globalThis.AI_SDK_LOG_WARNINGS = false
@@ -774,66 +776,14 @@ NOTE: At any point in time through this workflow you should feel free to ask the
         }
         yield* sessions.updatePart(part)
 
-        const sh = Shell.preferred()
-        const shellName = (
-          process.platform === "win32" ? path.win32.basename(sh, ".exe") : path.basename(sh)
-        ).toLowerCase()
-        const invocations: Record<string, { args: string[] }> = {
-          nu: { args: ["-c", input.command] },
-          fish: { args: ["-c", input.command] },
-          zsh: {
-            args: [
-              "-l",
-              "-c",
-              `
-                __oc_cwd=$PWD
-                [[ -f ~/.zshenv ]] && source ~/.zshenv >/dev/null 2>&1 || true
-                [[ -f "\${ZDOTDIR:-$HOME}/.zshrc" ]] && source "\${ZDOTDIR:-$HOME}/.zshrc" >/dev/null 2>&1 || true
-                cd "$__oc_cwd"
-                eval ${JSON.stringify(input.command)}
-              `,
-            ],
-          },
-          bash: {
-            args: [
-              "-l",
-              "-c",
-              `
-                __oc_cwd=$PWD
-                shopt -s expand_aliases
-                [[ -f ~/.bashrc ]] && source ~/.bashrc >/dev/null 2>&1 || true
-                cd "$__oc_cwd"
-                eval ${JSON.stringify(input.command)}
-              `,
-            ],
-          },
-          cmd: { args: ["/c", input.command] },
-          powershell: { args: ["-NoProfile", "-Command", input.command] },
-          pwsh: { args: ["-NoProfile", "-Command", input.command] },
-          "": { args: ["-c", input.command] },
-        }
-
-        const args = (invocations[shellName] ?? invocations[""]).args
-        const cwd = ctx.directory
-        const shellEnv = yield* plugin.trigger(
-          "shell.env",
-          { cwd, sessionID: input.sessionID, callID: part.callID },
-          { env: {} },
-        )
-
-        const cmd = ChildProcess.make(sh, args, {
-          cwd,
-          extendEnv: true,
-          env: { ...shellEnv.env, TERM: "dumb" },
-          stdin: "ignore",
-          forceKillAfter: "3 seconds",
-        })
-
         let output = ""
         let aborted = false
+        let done = false
 
         const finish = Effect.uninterruptible(
           Effect.gen(function* () {
+            if (done) return
+            done = true
             if (aborted) {
               output += "\n\n" + ["<metadata>", "User aborted the command", "</metadata>"].join("\n")
             }
@@ -855,35 +805,270 @@ NOTE: At any point in time through this workflow you should feel free to ask the
           }),
         )
 
-        const exit = yield* Effect.gen(function* () {
-          const handle = yield* spawner.spawn(cmd)
-          yield* Stream.runForEach(Stream.decodeText(handle.all), (chunk) =>
-            Effect.sync(() => {
-              output += chunk
-              if (part.state.status === "running") {
-                part.state.metadata = { output, description: "" }
-                void run.fork(sessions.updatePart(part))
+        return yield* Effect.gen(function* () {
+          try {
+            const cfg = yield* Effect.promise(() => SandboxSpawn.settings())
+            const blocked = SandboxSpawn.excludedText(input.command, cfg.excluded_commands)
+            if (blocked) {
+              throw new SandboxSpawn.CommandError(blocked.command, blocked.rule)
+            }
+
+            const sh = Shell.preferred()
+            const shellName = (
+              process.platform === "win32" ? path.win32.basename(sh, ".exe") : path.basename(sh)
+            ).toLowerCase()
+            const request = SandboxSpawn.directive(input.command)
+            const command = request.command
+            const invocations: Record<string, { args: string[] }> = {
+              nu: { args: ["-c", command] },
+              fish: { args: ["-c", command] },
+              zsh: {
+                args: [
+                  "-l",
+                  "-c",
+                  `
+                  __oc_cwd=$PWD
+                  [[ -f ~/.zshenv ]] && source ~/.zshenv >/dev/null 2>&1 || true
+                  [[ -f "\${ZDOTDIR:-$HOME}/.zshrc" ]] && source "\${ZDOTDIR:-$HOME}/.zshrc" >/dev/null 2>&1 || true
+                  cd "$__oc_cwd"
+                  eval ${JSON.stringify(command)}
+                `,
+                ],
+              },
+              bash: {
+                args: [
+                  "-l",
+                  "-c",
+                  `
+                  __oc_cwd=$PWD
+                  shopt -s expand_aliases
+                  [[ -f ~/.bashrc ]] && source ~/.bashrc >/dev/null 2>&1 || true
+                  cd "$__oc_cwd"
+                  eval ${JSON.stringify(command)}
+                `,
+                ],
+              },
+              cmd: { args: ["/c", command] },
+              powershell: { args: ["-NoProfile", "-Command", command] },
+              pwsh: { args: ["-NoProfile", "-Command", command] },
+              "": { args: ["-c", command] },
+            }
+            const clean: Record<string, { args: string[] }> = {
+              nu: { args: ["-c", command] },
+              fish: { args: ["-c", command] },
+              zsh: { args: ["-f", "-c", command] },
+              bash: { args: ["--noprofile", "--norc", "-c", command] },
+              cmd: { args: ["/c", command] },
+              powershell: { args: ["-NoProfile", "-Command", command] },
+              pwsh: { args: ["-NoProfile", "-Command", command] },
+              "": { args: ["-c", command] },
+            }
+
+            const cwd = ctx.directory
+            const shellEnv = yield* plugin.trigger(
+              "shell.env",
+              { cwd, sessionID: input.sessionID, callID: part.callID },
+              { env: {} },
+            )
+            const root = ctx.worktree === "/" ? ctx.directory : ctx.worktree
+            const sandbox = yield* Effect.promise(() =>
+              SandboxSpawn.resolve(
+                {
+                  cwd,
+                  project_root: ctx.directory,
+                  worktree_root: root,
+                },
+                cfg,
+              ),
+            )
+            const cleanArgs = clean[shellName]?.args ?? clean[""].args
+            const rawArgs = invocations[shellName]?.args ?? invocations[""].args
+            const raw = { file: sh, args: sandbox.active ? cleanArgs : rawArgs }
+            const call =
+              sandbox.active && sandbox.profile
+                ? SandboxSpawn.wrap({ profile: sandbox.profile, file: sh, args: cleanArgs })
+                : raw
+            const env = { ...shellEnv.env, TERM: "dumb" }
+
+            const exec = Effect.fnUntraced(function* (call: { file: string; args: string[] }) {
+              let stderr = ""
+              const proc = ChildProcess.make(call.file, call.args, {
+                cwd,
+                extendEnv: true,
+                env,
+                stdin: "ignore",
+                forceKillAfter: "3 seconds",
+              })
+              const exit = yield* Effect.gen(function* () {
+                const handle = yield* spawner.spawn(proc)
+                yield* Effect.forkScoped(
+                  Stream.runForEach(Stream.decodeText(handle.stdout), (chunk) =>
+                    Effect.sync(() => {
+                      output += chunk
+                      if (part.state.status === "running") {
+                        part.state.metadata = { output, description: "" }
+                        void run.fork(sessions.updatePart(part))
+                      }
+                    }),
+                  ),
+                )
+                yield* Effect.forkScoped(
+                  Stream.runForEach(Stream.decodeText(handle.stderr), (chunk) =>
+                    Effect.sync(() => {
+                      stderr += chunk
+                      output += chunk
+                      if (part.state.status === "running") {
+                        part.state.metadata = { output, description: "" }
+                        void run.fork(sessions.updatePart(part))
+                      }
+                    }),
+                  ),
+                )
+                return yield* handle.exitCode
+              }).pipe(
+                Effect.scoped,
+                Effect.onInterrupt(() =>
+                  Effect.sync(() => {
+                    aborted = true
+                  }),
+                ),
+                Effect.exit,
+              )
+
+              if (Exit.isFailure(exit)) {
+                if (Cause.hasInterruptsOnly(exit.cause)) return { code: 1, stderr }
+                return yield* Effect.failCause(exit.cause)
               }
-            }),
-          )
-          yield* handle.exitCode
-        }).pipe(
-          Effect.scoped,
-          Effect.onInterrupt(() =>
-            Effect.sync(() => {
-              aborted = true
-            }),
-          ),
-          Effect.orDie,
-          Effect.ensuring(finish),
-          Effect.exit,
-        )
 
-        if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
-          return yield* Effect.failCause(exit.cause)
-        }
+              return { code: exit.value, stderr }
+            })
 
-        return { info: msg, parts: [part] }
+            let proactive = false
+            let rejected = false
+            let asked = false
+            const unsandboxed = cfg.allow_unsandboxed_retry ? yield* Effect.promise(() => commandFamilies(command)) : []
+            if (command !== input.command && cfg.allow_unsandboxed_retry && sandbox.active) {
+              asked = true
+              const exit = yield* permission
+                .ask({
+                  permission: "bash:unsandboxed",
+                  patterns: unsandboxed,
+                  always: unsandboxed,
+                  metadata: {
+                    reason: "explicit_request" satisfies SandboxSpawn.UnsandboxedReason,
+                    detail: request.detail,
+                    command,
+                  },
+                  sessionID: input.sessionID,
+                  tool: {
+                    messageID: msg.id,
+                    callID: part.callID,
+                  },
+                  ruleset: Permission.merge(agent.permission, session.permission ?? []),
+                })
+                .pipe(Effect.exit)
+              if (Exit.isSuccess(exit)) {
+                proactive = true
+              } else {
+                rejected = true
+                log.info("proactive unsandboxed request rejected", {
+                  error: Cause.squash(exit.cause),
+                  sessionID: input.sessionID,
+                })
+              }
+            }
+
+            let retried = false
+            let reason: SandboxSpawn.RetryReason | undefined
+            let result: { code: number; stderr: string }
+            const first = yield* exec(proactive ? raw : call).pipe(Effect.exit)
+            if (Exit.isFailure(first)) {
+              const error = Cause.squash(first.cause)
+              if (rejected && !proactive && sandbox.active) {
+                const message = error instanceof Error ? error.message : String(error)
+                throw new Error(
+                  `Explicit unsandboxed request was rejected; sandboxed fallback failed before command start: ${message}`,
+                  error instanceof Error ? { cause: error } : undefined,
+                )
+              }
+              return yield* Effect.failCause(first.cause)
+            }
+            result = first.value
+
+            if (!proactive) {
+              reason = SandboxSpawn.retryReason({
+                active: sandbox.active,
+                code: result.code,
+                stderr: result.stderr,
+                allow_network: sandbox.diag.allow_network,
+                command,
+              })
+            }
+
+            if (cfg.allow_unsandboxed_retry && !asked && !aborted && reason) {
+              asked = true
+              const exit = yield* permission
+                .ask({
+                  permission: "bash:unsandboxed",
+                  patterns: unsandboxed,
+                  always: unsandboxed,
+                  metadata: {
+                    reason,
+                    command,
+                  },
+                  sessionID: input.sessionID,
+                  tool: {
+                    messageID: msg.id,
+                    callID: part.callID,
+                  },
+                  ruleset: Permission.merge(agent.permission, session.permission ?? []),
+                })
+                .pipe(Effect.exit)
+              if (Exit.isSuccess(exit)) {
+                retried = true
+                output = ""
+                if (part.state.status === "running") {
+                  part.state.metadata = { output: "", description: "" }
+                  yield* sessions.updatePart(part)
+                }
+                result = yield* exec(raw)
+              } else {
+                log.info("unsandboxed retry rejected", {
+                  error: Cause.squash(exit.cause),
+                  sessionID: input.sessionID,
+                })
+              }
+            }
+
+            if (rejected) {
+              output +=
+                "\n\n" +
+                ["<metadata>", "Explicit unsandboxed request was rejected; command ran in sandbox", "</metadata>"].join(
+                  "\n",
+                )
+            }
+
+            if (retried) {
+              output +=
+                "\n\n" +
+                [
+                  "<metadata>",
+                  reason === "possible_network_sandbox_denial"
+                    ? "Retried command without sandbox after a possible network-related sandbox failure"
+                    : "Retried command without sandbox after sandbox denial",
+                  "</metadata>",
+                ].join("\n")
+            }
+
+            yield* finish
+            return { info: msg, parts: [part] }
+          } catch (error) {
+            output = error instanceof Error ? error.message : String(error)
+            log.error("session shell failed", { error, sessionID: input.sessionID })
+            yield* finish
+            return { info: msg, parts: [part] }
+          }
+        }).pipe(Effect.onInterrupt(() => finish))
       })
 
       const getModel = Effect.fn("SessionPrompt.getModel")(function* (
@@ -1536,7 +1721,11 @@ NOTE: At any point in time through this workflow you should feel free to ask the
 
       const shell: (input: ShellInput) => Effect.Effect<MessageV2.WithParts> = Effect.fn("SessionPrompt.shell")(
         function* (input: ShellInput) {
-          return yield* state.startShell(input.sessionID, lastAssistant(input.sessionID), shellImpl(input))
+          return yield* state.startShell(
+            input.sessionID,
+            lastAssistant(input.sessionID),
+            shellImpl(input).pipe(Effect.orDie),
+          )
         },
       )
 
