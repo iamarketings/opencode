@@ -174,6 +174,65 @@ export namespace SessionCompaction {
           }
         }
 
+        // When compaction is triggered by a context overflow (413), aggressively
+        // prune messages *before* sending them to the compaction model.  Without
+        // this the compaction call itself would exceed the context limit and fail,
+        // leaving the user stuck with no way to recover — not even /compact would
+        // work because it also needs an API call.
+        //
+        // We shallow-copy every message, part, and part.state so we never mutate
+        // the objects owned by the caller (which may still reference DB/cache data).
+        if (input.overflow) {
+          log.info("overflow compaction: pruning messages before compaction call")
+
+          // 40 messages is more than enough for the compaction model to produce a
+          // useful summary.  Keeping fewer means less to truncate and a smaller
+          // request overall.  Adjust if compaction summaries lose important context.
+          const OVERFLOW_MAX_MESSAGES = 40
+          if (messages.length > OVERFLOW_MAX_MESSAGES) {
+            log.info("overflow compaction: trimming old messages", {
+              before: messages.length,
+              after: OVERFLOW_MAX_MESSAGES,
+            })
+            messages = messages.slice(-OVERFLOW_MAX_MESSAGES)
+          }
+
+          const OVERFLOW_OUTPUT_BUDGET = 500 // chars to keep per tool output as a hint
+          const OVERFLOW_TEXT_BUDGET = 2000 // chars to keep per synthetic text part
+          messages = messages.map((m) => ({
+            ...m,
+            parts: m.parts.map((part) => {
+              if (part.type === "tool" && part.state.status === "completed") {
+                const output = part.state.output
+                if (typeof output === "string" && output.length > OVERFLOW_OUTPUT_BUDGET) {
+                  return {
+                    ...part,
+                    state: {
+                      ...part.state,
+                      output:
+                        output.slice(0, OVERFLOW_OUTPUT_BUDGET) +
+                        `\n\n[... truncated ${output.length - OVERFLOW_OUTPUT_BUDGET} chars for compaction]`,
+                    },
+                  }
+                }
+              }
+              // Also truncate large synthetic text parts (e.g. file contents injected
+              // via @ references) which can be massive and blow up the context.
+              if (part.type === "text" && "synthetic" in part && part.synthetic) {
+                if (part.text.length > OVERFLOW_TEXT_BUDGET) {
+                  return {
+                    ...part,
+                    text:
+                      part.text.slice(0, OVERFLOW_TEXT_BUDGET) +
+                      `\n\n[... truncated ${part.text.length - OVERFLOW_TEXT_BUDGET} chars for compaction]`,
+                  }
+                }
+              }
+              return part
+            }),
+          }))
+        }
+
         const agent = yield* agents.get("compaction")
         const model = agent.model
           ? yield* provider.getModel(agent.model.providerID, agent.model.modelID)
