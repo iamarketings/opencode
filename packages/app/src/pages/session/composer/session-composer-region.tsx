@@ -5,6 +5,7 @@ import { useSpring } from "@opencode-ai/ui/motion-spring"
 import { PromptInput } from "@/components/prompt-input"
 import { useLanguage } from "@/context/language"
 import { usePrompt } from "@/context/prompt"
+import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { getSessionHandoff, setSessionHandoff } from "@/pages/session/handoff"
 import { useSessionKey } from "@/pages/session/session-layout"
@@ -48,6 +49,7 @@ export function SessionComposerRegion(props: {
   const navigate = useNavigate()
   const prompt = usePrompt()
   const language = useLanguage()
+  const settings = useSettings()
   const route = useSessionKey()
   const sync = useSync()
 
@@ -193,7 +195,7 @@ export function SessionComposerRegion(props: {
               </>
             }
           >
-            <Show when={dock()}>
+            <Show when={settings.general.todoDock() && dock()}>
               <div
                 classList={{
                   "overflow-hidden": true,
