@@ -3304,12 +3304,25 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
-            },
-            "description": "Maximum number of messages to return"
+            }
           },
           {
             "in": "query",
             "name": "before",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "oldest",
             "schema": {
               "type": "string"
             }
@@ -3320,6 +3333,14 @@
         "responses": {
           "200": {
             "description": "List of messages",
+            "headers": {
+              "Link": {
+                "description": "RFC 8288 pagination links for previous/next message pages",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

@@ -17,6 +17,17 @@ import { diffs as list, message as clean } from "@/utils/diffs"
 
 const SKIP_PARTS = new Set(["patch", "step-start", "step-finish"])
 
+function nextBefore(link: string | null) {
+  if (!link) return undefined
+  const match = /<([^>]+)>;\s*rel="prev"/.exec(link)
+  if (!match) return undefined
+  try {
+    return new URL(match[1]).searchParams.get("before") ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
 function sortParts(parts: Part[]) {
   return parts.filter((part) => !!part?.id).sort((a, b) => cmp(a.id, b.id))
 }
@@ -303,7 +314,7 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       const items = (messages.data ?? []).filter((x) => !!x?.info?.id)
       const session = items.map((x) => clean(x.info)).sort((a, b) => cmp(a.id, b.id))
       const part = items.map((message) => ({ id: message.info.id, part: sortParts(message.parts) }))
-      const cursor = messages.response.headers.get("x-next-cursor") ?? undefined
+      const cursor = nextBefore(messages.response.headers.get("Link"))
       return {
         session,
         part,
