@@ -431,7 +431,7 @@ test("Agent.list respects order field as primary sort key", async () => {
   await Instance.provide({
     directory: tmp.path,
     fn: async () => {
-      const names = (await Agent.list()).map((a) => a.name)
+      const names = (await load(tmp.path, (svc) => svc.list())).map((a) => a.name)
       // order overrides default_agent: plan is first because order:1, not because it's default
       expect(names[0]).toBe("plan")
       expect(names[1]).toBe("explore")
@@ -451,7 +451,7 @@ test("agent order can be set from config", async () => {
   await Instance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await Agent.get("build")
+      const build = await load(tmp.path, (svc) => svc.get("build"))
       expect(build?.order).toBe(10)
     },
   })
