@@ -11,11 +11,11 @@ const node = CrossSpawnSpawner.defaultLayer
 
 const it = testEffect(Layer.mergeAll(Skill.defaultLayer, node))
 
-async function createGlobalSkill(homeDir: string) {
-  const skillDir = path.join(homeDir, ".claude", "skills", "global-test-skill")
-  await fs.mkdir(skillDir, { recursive: true })
+async function createGlobalSkill(home: string) {
+  const dir = path.join(home, ".claude", "skills", "global-test-skill")
+  await fs.mkdir(dir, { recursive: true })
   await Bun.write(
-    path.join(skillDir, "SKILL.md"),
+    path.join(dir, "SKILL.md"),
     `---
 name: global-test-skill
 description: A global skill from ~/.claude/skills for testing.
@@ -226,6 +226,38 @@ description: A skill in the .claude/skills directory.
     ),
   )
 
+  it.live("loads legacy inline skills from opencode.json", () =>
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Bun.write(
+              path.join(dir, "opencode.json"),
+              JSON.stringify({
+                $schema: "https://opencode.ai/config.json",
+                skills: [
+                  {
+                    name: "test",
+                    description: "Test skill",
+                    command: "echo test",
+                  },
+                ],
+              }),
+            ),
+          )
+
+          const skill = yield* Skill.Service
+          const list = yield* skill.all()
+          expect(list.length).toBe(1)
+          expect(list[0].name).toBe("test")
+          expect(list[0].description).toBe("Test skill")
+          expect(list[0].location).toBe(path.join(dir, "opencode.json"))
+          expect(list[0].content).toContain("echo test")
+        }),
+      { git: true },
+    ),
+  )
+
   it.live("discovers skills from .agents/skills/ directory", () =>
     provideTmpdirInstance(
       (dir) =>
@@ -264,11 +296,11 @@ description: A skill in the .agents/skills directory.
       yield* withHome(
         tmp.path,
         Effect.gen(function* () {
-          const skillDir = path.join(tmp.path, ".agents", "skills", "global-agent-skill")
-          yield* Effect.promise(() => fs.mkdir(skillDir, { recursive: true }))
+          const dir = path.join(tmp.path, ".agents", "skills", "global-agent-skill")
+          yield* Effect.promise(() => fs.mkdir(dir, { recursive: true }))
           yield* Effect.promise(() =>
             Bun.write(
-              path.join(skillDir, "SKILL.md"),
+              path.join(dir, "SKILL.md"),
               `---
 name: global-agent-skill
 description: A global skill from ~/.agents/skills for testing.
