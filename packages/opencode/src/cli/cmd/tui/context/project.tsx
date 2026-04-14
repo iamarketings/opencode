@@ -10,6 +10,7 @@ export const { use: useProject, provider: ProjectProvider } = createSimpleContex
   name: "Project",
   init: () => {
     const sdk = useSDK()
+    let sync_seqnr = 0
     const [store, setStore] = createStore({
       project: {
         id: undefined as string | undefined,
@@ -30,12 +31,14 @@ export const { use: useProject, provider: ProjectProvider } = createSimpleContex
       },
     })
 
-    async function sync() {
+    async function sync(seqnr = ++sync_seqnr) {
       const workspace = store.workspace.current
       const [path, project] = await Promise.all([
         sdk.client.path.get({ workspace }),
         sdk.client.project.current({ workspace }),
       ])
+
+      if (seqnr < sync_seqnr) return
 
       batch(() => {
         setStore("instance", "path", reconcile(path.data!))
