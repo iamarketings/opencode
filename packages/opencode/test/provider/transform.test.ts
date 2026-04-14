@@ -1113,10 +1113,10 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
     expect(result[1].content).toBe("World")
   })
 
-  test("filters out empty text parts from array content", () => {
+  test("filters out empty text parts from array content in non-assistant messages", () => {
     const msgs = [
       {
-        role: "assistant",
+        role: "user",
         content: [
           { type: "text", text: "" },
           { type: "text", text: "Hello" },
@@ -1132,7 +1132,7 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
     expect(result[0].content[0]).toEqual({ type: "text", text: "Hello" })
   })
 
-  test("filters out empty reasoning parts from array content", () => {
+  test("preserves all content in assistant messages including empty reasoning parts", () => {
     const msgs = [
       {
         role: "assistant",
@@ -1146,20 +1146,20 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
 
     const result = ProviderTransform.message(msgs, anthropicModel, {})
 
+    // Assistant messages must be replayed verbatim — no filtering
     expect(result).toHaveLength(1)
-    expect(result[0].content).toHaveLength(1)
-    expect(result[0].content[0]).toEqual({ type: "text", text: "Answer" })
+    expect(result[0].content).toHaveLength(3)
+    expect(result[0].content[0]).toEqual({ type: "reasoning", text: "" })
+    expect(result[0].content[1]).toEqual({ type: "text", text: "Answer" })
+    expect(result[0].content[2]).toEqual({ type: "reasoning", text: "" })
   })
 
-  test("removes entire message when all parts are empty", () => {
+  test("removes entire non-assistant message when all parts are empty", () => {
     const msgs = [
       { role: "user", content: "Hello" },
       {
-        role: "assistant",
-        content: [
-          { type: "text", text: "" },
-          { type: "reasoning", text: "" },
-        ],
+        role: "user",
+        content: [{ type: "text", text: "" }],
       },
       { role: "user", content: "World" },
     ] as any[]
@@ -1171,7 +1171,7 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
     expect(result[1].content).toBe("World")
   })
 
-  test("keeps non-text/reasoning parts even if text parts are empty", () => {
+  test("filters empty text from assistant messages without reasoning blocks", () => {
     const msgs = [
       {
         role: "assistant",
@@ -1184,6 +1184,7 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
 
     const result = ProviderTransform.message(msgs, anthropicModel, {})
 
+    // No reasoning blocks — empty text is filtered
     expect(result).toHaveLength(1)
     expect(result[0].content).toHaveLength(1)
     expect(result[0].content[0]).toEqual({
@@ -1194,7 +1195,26 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
     })
   })
 
-  test("keeps messages with valid text alongside empty parts", () => {
+  test("removes assistant message entirely when all parts are empty and no reasoning", () => {
+    // Reproduces the compaction summary bug: assistant message with only
+    // empty text parts and no reasoning blocks should be removed entirely.
+    const msgs = [
+      { role: "user", content: "Hello" },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "" }],
+      },
+      { role: "user", content: "World" },
+    ] as any[]
+
+    const result = ProviderTransform.message(msgs, anthropicModel, {})
+
+    expect(result).toHaveLength(2)
+    expect(result[0].content).toBe("Hello")
+    expect(result[1].content).toBe("World")
+  })
+
+  test("preserves assistant messages with valid text alongside empty parts", () => {
     const msgs = [
       {
         role: "assistant",
@@ -1208,10 +1228,150 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
 
     const result = ProviderTransform.message(msgs, anthropicModel, {})
 
+    // Assistant messages must be replayed verbatim — no filtering
     expect(result).toHaveLength(1)
-    expect(result[0].content).toHaveLength(2)
+    expect(result[0].content).toHaveLength(3)
     expect(result[0].content[0]).toEqual({ type: "reasoning", text: "Thinking..." })
-    expect(result[0].content[1]).toEqual({ type: "text", text: "Result" })
+    expect(result[0].content[1]).toEqual({ type: "text", text: "" })
+    expect(result[0].content[2]).toEqual({ type: "text", text: "Result" })
+  })
+
+  test("preserves empty text between reasoning blocks in assistant messages (thinking block signatures are positionally sensitive)", () => {
+    // When Anthropic returns adaptive thinking, it commonly produces:
+    //   reasoning(sig1) → text("") → reasoning(sig2) → text("...") → tool_use
+    // The empty text between reasoning blocks encodes positional context in the
+    // thinking block signatures. Removing it changes the block arrangement,
+    // causing the API to reject the replayed message with:
+    //   "thinking blocks in the latest assistant message cannot be modified"
+    //
+    // Real-world DB evidence from session ses_330fc3f4dffe0Yjzl5J0topEED:
+    //   reasoning (767 chars, has signature) → text (0 chars) → reasoning (804 chars, has signature)
+    const msgs = [
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "reasoning",
+            text: "Let me analyze the API response structure...",
+            providerOptions: { anthropic: { signature: "EqoBCkgIARgCIkAa0MK2" } },
+          },
+          { type: "text", text: "" },
+          {
+            type: "reasoning",
+            text: "Now I need to check the authentication flow...",
+            providerOptions: { anthropic: { signature: "FrsBCkgIARgCIkDpN7Wx" } },
+          },
+          { type: "text", text: "Let me check the API endpoint." },
+          {
+            type: "tool-call",
+            toolCallId: "toolu_01ABC",
+            toolName: "grep",
+            input: { pattern: "endpoint" },
+          },
+        ],
+      },
+    ] as any[]
+
+    const result = ProviderTransform.message(msgs, anthropicModel, {})
+
+    expect(result).toHaveLength(1)
+    // All 5 parts must be preserved — the empty text between reasoning blocks
+    // is structurally significant for signature validation
+    const parts = result[0].content as any[]
+    expect(parts).toHaveLength(5)
+    expect(parts[0].type).toBe("reasoning")
+    expect(parts[1]).toEqual({ type: "text", text: "" })
+    expect(parts[2].type).toBe("reasoning")
+    expect(parts[3]).toEqual({ type: "text", text: "Let me check the API endpoint." })
+    expect(parts[4].type).toBe("tool-call")
+  })
+
+  test("strips trailing empty text from assistant messages with reasoning blocks to prevent cache_control on empty text", () => {
+    // Reproduces the defensive fix for ses_3272b8b1dffe8ACUMp7xjxhFEw:
+    // When applyCaching sets message-level cache_control, the @ai-sdk/anthropic
+    // SDK propagates it to content blocks. If the last content block is an empty
+    // text, Anthropic rejects with:
+    // "cache_control cannot be set for empty text blocks"
+    // Trailing empty text after the last reasoning block does not affect
+    // thinking-block signature positions, so it's safe to remove.
+    const msgs = [
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "reasoning",
+            text: "The user wants to discuss...",
+            providerOptions: { anthropic: { signature: "EoEXCkYICxgC..." } },
+          },
+          { type: "text", text: "" },
+        ],
+      },
+    ] as any[]
+
+    const result = ProviderTransform.message(msgs, anthropicModel, {})
+
+    expect(result).toHaveLength(1)
+    // The trailing empty text should be stripped
+    const parts = result[0].content as any[]
+    expect(parts).toHaveLength(1)
+    expect(parts[0].type).toBe("reasoning")
+  })
+
+  test("preserves interstitial empty text but strips trailing empty text in the same message", () => {
+    const msgs = [
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "reasoning",
+            text: "Step 1...",
+            providerOptions: { anthropic: { signature: "sig1" } },
+          },
+          { type: "text", text: "" },
+          {
+            type: "reasoning",
+            text: "Step 2...",
+            providerOptions: { anthropic: { signature: "sig2" } },
+          },
+          { type: "text", text: "" },
+        ],
+      },
+    ] as any[]
+
+    const result = ProviderTransform.message(msgs, anthropicModel, {})
+
+    expect(result).toHaveLength(1)
+    const parts = result[0].content as any[]
+    // Interstitial empty text (between reasoning blocks) is preserved,
+    // but trailing empty text is stripped
+    expect(parts).toHaveLength(3)
+    expect(parts[0].type).toBe("reasoning")
+    expect(parts[1]).toEqual({ type: "text", text: "" })
+    expect(parts[2].type).toBe("reasoning")
+  })
+
+  test("strips trailing empty text but preserves empty reasoning in assistant messages", () => {
+    const msgs = [
+      { role: "user", content: "Hello" },
+      {
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "" },
+          { type: "text", text: "" },
+        ],
+      },
+      { role: "user", content: "World" },
+    ] as any[]
+
+    const result = ProviderTransform.message(msgs, anthropicModel, {})
+
+    // Trailing empty text is stripped, but empty reasoning is preserved
+    // (assistant messages with reasoning blocks are kept for signature integrity)
+    expect(result).toHaveLength(3)
+    expect(result[0].content).toBe("Hello")
+    expect(result[1].content).toHaveLength(1)
+    expect(result[1].content[0]).toEqual({ type: "reasoning", text: "" })
+    expect(result[2].content).toBe("World")
   })
 
   test("filters empty content for bedrock provider", () => {
@@ -1904,6 +2064,88 @@ describe("ProviderTransform.message - cache control on gateway", () => {
           type: "ephemeral",
         },
       },
+    })
+  })
+})
+
+describe("ProviderTransform.message - applyCaching skips empty text parts", () => {
+  // Uses openrouter + claude so applyCaching runs with content-level caching
+  // (providerID is not "anthropic"/"bedrock") and normalizeMessages does not
+  // filter (npm is not "@ai-sdk/anthropic").
+  const model = {
+    id: "openrouter/anthropic/claude-sonnet-4",
+    providerID: "openrouter",
+    api: {
+      id: "anthropic/claude-sonnet-4",
+      url: "https://openrouter.ai/api/v1",
+      npm: "@openrouter/ai-sdk-provider",
+    },
+    name: "Claude Sonnet 4 (OpenRouter)",
+    capabilities: {
+      temperature: true,
+      reasoning: true,
+      attachment: true,
+      toolcall: true,
+      input: { text: true, audio: false, image: true, video: false, pdf: true },
+      output: { text: true, audio: false, image: false, video: false, pdf: false },
+      interleaved: false,
+    },
+    cost: { input: 0.003, output: 0.015, cache: { read: 0.0003, write: 0.00375 } },
+    limit: { context: 200_000, output: 8192 },
+    status: "active",
+    options: {},
+    headers: {},
+  } as any
+
+  test("cache_control is set on reasoning part, not trailing empty text", () => {
+    // Reproduces the aborted-message scenario: the LLM started a text block
+    // but produced no content, leaving [reasoning, text("")] in the DB.
+    // applyCaching must not decorate the empty text with cache_control.
+    const msgs = [
+      { role: "system", content: "You are a helpful assistant" },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "reasoning",
+            text: "Let me think about this...",
+            providerOptions: { anthropic: { signature: "EqoBCkgIARgC" } },
+          },
+          { type: "text", text: "" },
+        ],
+      },
+    ] as any[]
+
+    const result = ProviderTransform.message(msgs, model, {})
+
+    const parts = result.find((m: any) => m.role === "assistant")!.content as any[]
+    // The reasoning part should have cache_control
+    expect(parts[0].providerOptions).toBeDefined()
+    expect(parts[0].providerOptions.openrouter).toEqual({
+      cacheControl: { type: "ephemeral" },
+    })
+    // The empty text part must NOT have cache_control
+    expect(parts[1].providerOptions).toBeUndefined()
+  })
+
+  test("cache_control falls through to message-level when all content parts are empty text", () => {
+    const msgs = [
+      { role: "system", content: "You are a helpful assistant" },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "" }],
+      },
+    ] as any[]
+
+    const result = ProviderTransform.message(msgs, model, {})
+
+    const assistant = result.find((m: any) => m.role === "assistant")!
+    // No content part should have cache_control
+    expect((assistant.content as any[])[0].providerOptions).toBeUndefined()
+    // Falls through to message-level cache_control instead
+    expect(assistant.providerOptions).toBeDefined()
+    expect(assistant.providerOptions!.openrouter).toEqual({
+      cacheControl: { type: "ephemeral" },
     })
   })
 })

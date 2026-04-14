@@ -52,19 +52,46 @@ export namespace ProviderTransform {
     options: Record<string, unknown>,
   ): ModelMessage[] {
     // Anthropic rejects messages with empty content - filter out empty string messages
-    // and remove empty text/reasoning parts from array content
+    // and remove empty text/reasoning parts from array content.
+    // Assistant messages with reasoning blocks are excluded: their content must be
+    // replayed verbatim because thinking block signatures encode positional context.
+    // Removing an empty text part between two reasoning blocks changes the block
+    // arrangement and invalidates the cryptographic signatures, causing the API to
+    // reject the request. Assistant messages without reasoning blocks are filtered
+    // normally since there are no signatures to preserve.
     if (model.api.npm === "@ai-sdk/anthropic" || model.api.npm === "@ai-sdk/amazon-bedrock") {
       msgs = msgs
         .map((msg) => {
+          if (msg.role === "assistant") {
+            if (!Array.isArray(msg.content)) return msg
+            if (msg.content.some((part) => part.type === "reasoning")) {
+              // Strip trailing empty text parts — only interstitial ones
+              // (between reasoning blocks) affect thinking-block signature
+              // positions. A trailing empty text can receive cache_control
+              // from applyCaching, which Anthropic rejects with:
+              // "cache_control cannot be set for empty text blocks"
+              let end = msg.content.length
+              while (end > 0) {
+                const part = msg.content[end - 1]
+                if (part.type === "text" && part.text === "") {
+                  end--
+                  continue
+                }
+                break
+              }
+              if (end === 0) return undefined
+              if (end < msg.content.length) return { ...msg, content: msg.content.slice(0, end) }
+              return msg
+            }
+            // No reasoning blocks — safe to filter empty text
+          }
           if (typeof msg.content === "string") {
             if (msg.content === "") return undefined
             return msg
           }
           if (!Array.isArray(msg.content)) return msg
           const filtered = msg.content.filter((part) => {
-            if (part.type === "text" || part.type === "reasoning") {
-              return part.text !== ""
-            }
+            if (part.type === "text") return part.text !== ""
             return true
           })
           if (filtered.length === 0) return undefined
@@ -221,15 +248,27 @@ export namespace ProviderTransform {
         model.api.npm === "@ai-sdk/amazon-bedrock"
       const shouldUseContentOptions = !useMessageLevelOptions && Array.isArray(msg.content) && msg.content.length > 0
 
-      if (shouldUseContentOptions) {
-        const lastContent = msg.content[msg.content.length - 1]
+      if (shouldUseContentOptions && Array.isArray(msg.content)) {
+        // Walk backwards to skip empty text parts — Anthropic rejects
+        // cache_control on empty text blocks.
+        const target = msg.content.findLast(
+          (part: unknown) =>
+            !(
+              typeof part === "object" &&
+              part &&
+              "type" in part &&
+              part.type === "text" &&
+              "text" in part &&
+              part.text === ""
+            ),
+        )
         if (
-          lastContent &&
-          typeof lastContent === "object" &&
-          lastContent.type !== "tool-approval-request" &&
-          lastContent.type !== "tool-approval-response"
+          target &&
+          typeof target === "object" &&
+          target.type !== "tool-approval-request" &&
+          target.type !== "tool-approval-response"
         ) {
-          lastContent.providerOptions = mergeDeep(lastContent.providerOptions ?? {}, providerOptions)
+          target.providerOptions = mergeDeep(target.providerOptions ?? {}, providerOptions)
           continue
         }
       }
