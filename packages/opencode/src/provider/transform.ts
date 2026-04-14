@@ -153,7 +153,17 @@ export namespace ProviderTransform {
 
     if (typeof model.capabilities.interleaved === "object" && model.capabilities.interleaved.field) {
       const field = model.capabilities.interleaved.field
-      return msgs.map((msg) => {
+      const isDeepSeek = model.providerID === "deepseek" || model.api.url?.includes("api.deepseek.com")
+      // Check if thinking mode is enabled for DeepSeek
+      const thinking = options.thinking as any
+      const isThinkingEnabled =
+        isDeepSeek &&
+        (model.capabilities.reasoning ||
+          model.api.id === "deepseek-reasoner" ||
+          model.id.includes("deepseek-reasoner") ||
+          (thinking && thinking.type === "enabled"))
+      const lastUserIndex = isThinkingEnabled ? msgs.findLastIndex((msg) => msg.role === "user") : -1
+      return msgs.map((msg, index) => {
         if (msg.role === "assistant" && Array.isArray(msg.content)) {
           const reasoningParts = msg.content.filter((part: any) => part.type === "reasoning")
           const reasoningText = reasoningParts.map((part: any) => part.text).join("")
@@ -162,7 +172,8 @@ export namespace ProviderTransform {
           const filteredContent = msg.content.filter((part: any) => part.type !== "reasoning")
 
           // Include reasoning_content | reasoning_details directly on the message for all assistant messages
-          if (reasoningText) {
+          const shouldIncludeReasoning = reasoningText || (isThinkingEnabled && index > lastUserIndex)
+          if (shouldIncludeReasoning) {
             return {
               ...msg,
               content: filteredContent,
@@ -170,7 +181,7 @@ export namespace ProviderTransform {
                 ...msg.providerOptions,
                 openaiCompatible: {
                   ...(msg.providerOptions as any)?.openaiCompatible,
-                  [field]: reasoningText,
+                  [field]: reasoningText || "",
                 },
               },
             }
@@ -1064,4 +1075,6 @@ export namespace ProviderTransform {
 
     return schema as JSONSchema7
   }
+
+  // DeepSeek thinking mode fix: ensures empty reasoning_content for assistant messages after last user message
 }

@@ -891,7 +891,7 @@ describe("ProviderTransform.message - DeepSeek reasoning content", () => {
         options: {},
         headers: {},
         release_date: "2023-04-01",
-      },
+      } as any,
       {},
     )
 
@@ -905,6 +905,72 @@ describe("ProviderTransform.message - DeepSeek reasoning content", () => {
       },
     ])
     expect(result[0].providerOptions?.openaiCompatible?.reasoning_content).toBe("Let me think about this...")
+  })
+
+  test("DeepSeek sets empty reasoning_content for assistant messages after last user message", () => {
+    const msgs = [
+      {
+        role: "user",
+        content: "First question",
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "First answer" }],
+      },
+      {
+        role: "user",
+        content: "Second question",
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "Second answer" }],
+      },
+    ] as any[]
+
+    const result = ProviderTransform.message(
+      msgs,
+      {
+        id: "deepseek/deepseek-chat",
+        providerID: "deepseek",
+        api: {
+          id: "deepseek-chat",
+          url: "https://api.deepseek.com",
+          npm: "@ai-sdk/openai-compatible",
+        },
+        name: "DeepSeek Chat",
+        capabilities: {
+          temperature: true,
+          reasoning: true,
+          attachment: false,
+          toolcall: true,
+          input: { text: true, audio: false, image: false, video: false, pdf: false },
+          output: { text: true, audio: false, image: false, video: false, pdf: false },
+          interleaved: {
+            field: "reasoning_content",
+          },
+        },
+        cost: {
+          input: 0.001,
+          output: 0.002,
+          cache: { read: 0.0001, write: 0.0002 },
+        },
+        limit: {
+          context: 128000,
+          output: 8192,
+        },
+        status: "active",
+        options: {},
+        headers: {},
+        release_date: "2023-04-01",
+      } as any,
+      {},
+    )
+
+    expect(result).toHaveLength(4)
+    // First assistant (before last user) should NOT have reasoning_content
+    expect(result[1].providerOptions?.openaiCompatible?.reasoning_content).toBeUndefined()
+    // Second assistant (after last user) should have empty reasoning_content
+    expect(result[3].providerOptions?.openaiCompatible?.reasoning_content).toBe("")
   })
 
   test("Non-DeepSeek providers leave reasoning content unchanged", () => {
@@ -951,7 +1017,7 @@ describe("ProviderTransform.message - DeepSeek reasoning content", () => {
         options: {},
         headers: {},
         release_date: "2023-04-01",
-      },
+      } as any,
       {},
     )
 
@@ -960,6 +1026,176 @@ describe("ProviderTransform.message - DeepSeek reasoning content", () => {
       { type: "text", text: "Answer" },
     ])
     expect(result[0].providerOptions?.openaiCompatible?.reasoning_content).toBeUndefined()
+  })
+
+  test("DeepSeek with reasoner model ID sets empty reasoning_content", () => {
+    const msgs = [
+      {
+        role: "user",
+        content: "Question",
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "Answer" }],
+      },
+    ] as any[]
+
+    const result = ProviderTransform.message(
+      msgs,
+      {
+        id: "deepseek/deepseek-reasoner",
+        providerID: "deepseek",
+        api: {
+          id: "deepseek-reasoner",
+          url: "https://api.deepseek.com",
+          npm: "@ai-sdk/openai-compatible",
+        },
+        name: "DeepSeek Reasoner",
+        capabilities: {
+          temperature: true,
+          reasoning: false, // reasoning false but model is reasoner
+          attachment: false,
+          toolcall: true,
+          input: { text: true, audio: false, image: false, video: false, pdf: false },
+          output: { text: true, audio: false, image: false, video: false, pdf: false },
+          interleaved: {
+            field: "reasoning_content",
+          },
+        },
+        cost: {
+          input: 0.001,
+          output: 0.002,
+          cache: { read: 0.0001, write: 0.0002 },
+        },
+        limit: {
+          context: 128000,
+          output: 8192,
+        },
+        status: "active",
+        options: {},
+        headers: {},
+        release_date: "2023-04-01",
+      } as any,
+      {},
+    )
+
+    expect(result).toHaveLength(2)
+    // Assistant after last user should have empty reasoning_content
+    expect(result[1].providerOptions?.openaiCompatible?.reasoning_content).toBe("")
+  })
+
+  test("DeepSeek with thinking option enabled sets empty reasoning_content", () => {
+    const msgs = [
+      {
+        role: "user",
+        content: "Question",
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "Answer" }],
+      },
+    ] as any[]
+
+    const result = ProviderTransform.message(
+      msgs,
+      {
+        id: "deepseek/deepseek-chat",
+        providerID: "deepseek",
+        api: {
+          id: "deepseek-chat",
+          url: "https://api.deepseek.com",
+          npm: "@ai-sdk/openai-compatible",
+        },
+        name: "DeepSeek Chat",
+        capabilities: {
+          temperature: true,
+          reasoning: false, // reasoning false
+          attachment: false,
+          toolcall: true,
+          input: { text: true, audio: false, image: false, video: false, pdf: false },
+          output: { text: true, audio: false, image: false, video: false, pdf: false },
+          interleaved: {
+            field: "reasoning_content",
+          },
+        },
+        cost: {
+          input: 0.001,
+          output: 0.002,
+          cache: { read: 0.0001, write: 0.0002 },
+        },
+        limit: {
+          context: 128000,
+          output: 8192,
+        },
+        status: "active",
+        options: {},
+        headers: {},
+        release_date: "2023-04-01",
+      } as any,
+      {
+        thinking: { type: "enabled" },
+      },
+    )
+
+    expect(result).toHaveLength(2)
+    // Assistant after last user should have empty reasoning_content
+    expect(result[1].providerOptions?.openaiCompatible?.reasoning_content).toBe("")
+  })
+
+  test("DeepSeek without thinking mode does not set empty reasoning_content", () => {
+    const msgs = [
+      {
+        role: "user",
+        content: "Question",
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "Answer" }],
+      },
+    ] as any[]
+
+    const result = ProviderTransform.message(
+      msgs,
+      {
+        id: "deepseek/deepseek-chat",
+        providerID: "deepseek",
+        api: {
+          id: "deepseek-chat",
+          url: "https://api.deepseek.com",
+          npm: "@ai-sdk/openai-compatible",
+        },
+        name: "DeepSeek Chat",
+        capabilities: {
+          temperature: true,
+          reasoning: false, // reasoning false
+          attachment: false,
+          toolcall: true,
+          input: { text: true, audio: false, image: false, video: false, pdf: false },
+          output: { text: true, audio: false, image: false, video: false, pdf: false },
+          interleaved: {
+            field: "reasoning_content",
+          },
+        },
+        cost: {
+          input: 0.001,
+          output: 0.002,
+          cache: { read: 0.0001, write: 0.0002 },
+        },
+        limit: {
+          context: 128000,
+          output: 8192,
+        },
+        status: "active",
+        options: {},
+        headers: {},
+        release_date: "2023-04-01",
+      } as any,
+      {}, // no thinking option
+    )
+
+    expect(result).toHaveLength(2)
+    // Assistant should NOT have reasoning_content because thinking mode not enabled
+    expect(result[1].providerOptions?.openaiCompatible?.reasoning_content).toBeUndefined()
   })
 })
 
