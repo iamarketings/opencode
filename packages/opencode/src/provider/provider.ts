@@ -54,6 +54,7 @@ import {
   discoverWorkflowModels,
 } from "gitlab-ai-provider"
 import { fromNodeProviderChain } from "@aws-sdk/credential-providers"
+import { wrapCredentialProviderWithRefresh } from "./aws-refresh"
 import { GoogleAuth } from "google-auth-library"
 import { ProviderTransform } from "./transform"
 import { Installation } from "../installation"
@@ -275,6 +276,9 @@ export namespace Provider {
         const auth = yield* dep.auth("amazon-bedrock")
         const env = yield* dep.env()
 
+        // Get awsAuthRefresh command from config
+        const awsAuthRefresh = providerConfig?.options?.awsAuthRefresh as string | undefined
+
         // Region precedence: 1) config file, 2) env var, 3) default
         const configRegion = providerConfig?.options?.region
         const envRegion = env["AWS_REGION"]
@@ -304,21 +308,30 @@ export namespace Provider {
         const containerCreds = Boolean(
           process.env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI || process.env.AWS_CONTAINER_CREDENTIALS_FULL_URI,
         )
-
+        
         if (!profile && !awsAccessKeyId && !awsBearerToken && !awsWebIdentityTokenFile && !containerCreds)
           return { autoload: false }
-
+        
         const providerOptions: AmazonBedrockProviderSettings = {
           region: defaultRegion,
         }
-
+        
         // Only use credential chain if no bearer token exists
         // Bearer token takes precedence over credential chain (profiles, access keys, IAM roles, web identity tokens)
         if (!awsBearerToken) {
           // Build credential provider options (only pass profile if specified)
           const credentialProviderOptions = profile ? { profile } : {}
 
-          providerOptions.credentialProvider = fromNodeProviderChain(credentialProviderOptions)
+          const baseProvider = fromNodeProviderChain(credentialProviderOptions)
+
+          // Wrap credential provider with auto-refresh if configured
+          providerOptions.credentialProvider = wrapCredentialProviderWithRefresh(baseProvider, awsAuthRefresh)
+        } else if (awsAuthRefresh && auth?.type === "api") {
+          // For bearer tokens from auth.json, log a warning that refresh won't work automatically
+          // Users need to re-run `opencode auth amazon-bedrock` to refresh bearer tokens
+          log.info(
+            "bearer token detected with awsAuthRefresh configured - bearer tokens from auth.json require manual refresh via 'opencode auth amazon-bedrock'",
+          )
         }
 
         // Add custom endpoint if specified (endpoint takes precedence over baseURL)
