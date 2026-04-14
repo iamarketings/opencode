@@ -629,7 +629,6 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
           </Show>
         </div>
       </div>
-      </div>
     </DockPrompt>
   )
 }
