@@ -321,6 +321,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
             configured: this.configured(),
           })
         },
+        effective() {
+          return this.current()
+        },
         list() {
           const item = current()
           if (!item?.variants) return []
