@@ -1,5 +1,4 @@
 import { Context, Effect, Layer } from "effect"
-import { InstanceState } from "@/effect/instance-state"
 import { makeRuntime } from "@/effect/run-service"
 
 export namespace Env {
@@ -14,27 +13,46 @@ export namespace Env {
 
   export class Service extends Context.Service<Service, Interface>()("@opencode/Env") {}
 
-  export const layer = Layer.effect(
+  export const layer = Layer.succeed(
     Service,
-    Effect.gen(function* () {
-      const state = yield* InstanceState.make<State>(Effect.fn("Env.state")(() => Effect.succeed({ ...process.env })))
-
-      const get = Effect.fn("Env.get")((key: string) => InstanceState.use(state, (env) => env[key]))
-      const all = Effect.fn("Env.all")(() => InstanceState.get(state))
-      const set = Effect.fn("Env.set")(function* (key: string, value: string) {
-        const env = yield* InstanceState.get(state)
-        env[key] = value
-      })
-      const remove = Effect.fn("Env.remove")(function* (key: string) {
-        const env = yield* InstanceState.get(state)
-        delete env[key]
-      })
-
-      return Service.of({ get, all, set, remove })
+    Service.of({
+      get: Effect.fn("Env.get")((key: string) => Effect.succeed(process.env[key])),
+      all: Effect.fn("Env.all")(() => Effect.succeed(process.env as State)),
+      set: Effect.fn("Env.set")((key: string, value: string) =>
+        Effect.sync(() => {
+          process.env[key] = value
+        }),
+      ),
+      remove: Effect.fn("Env.remove")((key: string) =>
+        Effect.sync(() => {
+          delete process.env[key]
+        }),
+      ),
     }),
   )
 
   export const defaultLayer = layer
+
+  export function test(initial: State = {}) {
+    const state = { ...initial }
+    return Layer.succeed(
+      Service,
+      Service.of({
+        get: Effect.fn("Env.get")((key: string) => Effect.succeed(state[key])),
+        all: Effect.fn("Env.all")(() => Effect.succeed(state)),
+        set: Effect.fn("Env.set")((key: string, value: string) =>
+          Effect.sync(() => {
+            state[key] = value
+          }),
+        ),
+        remove: Effect.fn("Env.remove")((key: string) =>
+          Effect.sync(() => {
+            delete state[key]
+          }),
+        ),
+      }),
+    )
+  }
 
   const rt = makeRuntime(Service, defaultLayer)
 
