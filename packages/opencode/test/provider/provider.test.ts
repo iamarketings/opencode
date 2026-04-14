@@ -1263,6 +1263,65 @@ test("model cost overrides existing cost values", async () => {
   })
 })
 
+test("OPENCODE_CONFIG_CONTENT overrides cost for configured model", async () => {
+  const overrideCost = {
+    input: 9.876543,
+    output: 21.234567,
+    cache_read: 3.210987,
+    cache_write: 4.109876,
+  }
+
+  const original = process.env["OPENCODE_CONFIG_CONTENT"]
+  await using tmp = await tmpdir({
+    init: async (dir) => {
+      await Bun.write(
+        path.join(dir, "opencode.json"),
+        JSON.stringify({
+          $schema: "https://opencode.ai/config.json",
+        }),
+      )
+    },
+  })
+
+  try {
+    process.env["OPENCODE_CONFIG_CONTENT"] = JSON.stringify({
+      $schema: "https://opencode.ai/config.json",
+      provider: {
+        "fictional-provider": {
+          npm: "@ai-sdk/openai-compatible",
+          env: [],
+          models: {
+            "fictional-model": {
+              cost: overrideCost,
+            },
+          },
+          options: {
+            apiKey: "test-api-key",
+          },
+        },
+      },
+    })
+
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const providers = await Provider.list()
+        const model = providers[ProviderID.make("fictional-provider")].models["fictional-model"]
+        expect(model.cost.input).toBe(overrideCost.input)
+        expect(model.cost.output).toBe(overrideCost.output)
+        expect(model.cost.cache.read).toBe(overrideCost.cache_read)
+        expect(model.cost.cache.write).toBe(overrideCost.cache_write)
+      },
+    })
+  } finally {
+    if (original !== undefined) {
+      process.env["OPENCODE_CONFIG_CONTENT"] = original
+    } else {
+      delete process.env["OPENCODE_CONFIG_CONTENT"]
+    }
+  }
+})
+
 test("completely new provider not in database can be configured", async () => {
   await using tmp = await tmpdir({
     init: async (dir) => {

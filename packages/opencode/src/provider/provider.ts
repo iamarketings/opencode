@@ -1317,6 +1317,7 @@ export namespace Provider {
             const configProvider = cfg.provider?.[providerID]
 
             for (const [modelID, model] of Object.entries(provider.models)) {
+              const cfgModel = configProvider?.models?.[modelID]
               model.api.id = model.api.id ?? model.id ?? modelID
               if (
                 modelID === "gpt-5-chat-latest" ||
@@ -1333,7 +1334,35 @@ export namespace Provider {
 
               model.variants = mapValues(ProviderTransform.variants(model), (v) => v)
 
-              const configVariants = configProvider?.models?.[modelID]?.variants
+              if (cfgModel?.cost) {
+                model.cost = {
+                  ...model.cost,
+                  input: cfgModel.cost.input ?? model.cost.input,
+                  output: cfgModel.cost.output ?? model.cost.output,
+                  cache: {
+                    read: cfgModel.cost.cache_read ?? model.cost.cache.read,
+                    write: cfgModel.cost.cache_write ?? model.cost.cache.write,
+                  },
+                  experimentalOver200K: cfgModel.cost.context_over_200k
+                    ? {
+                        input: cfgModel.cost.context_over_200k.input,
+                        output: cfgModel.cost.context_over_200k.output,
+                        cache: {
+                          read:
+                            cfgModel.cost.context_over_200k.cache_read ??
+                            model.cost.experimentalOver200K?.cache.read ??
+                            0,
+                          write:
+                            cfgModel.cost.context_over_200k.cache_write ??
+                            model.cost.experimentalOver200K?.cache.write ??
+                            0,
+                        },
+                      }
+                    : model.cost.experimentalOver200K,
+                }
+              }
+
+              const configVariants = cfgModel?.variants
               if (configVariants && model.variants) {
                 const merged = mergeDeep(model.variants, configVariants)
                 model.variants = mapValues(
