@@ -322,6 +322,17 @@ export namespace ProviderTransform {
       })
     }
 
+    if (options.thinking) {
+      while (msgs.length > 0) {
+        const last = msgs[msgs.length - 1]
+        if (last.role !== "assistant") break
+        if (typeof last.content === "string") { msgs = msgs.slice(0, -1); continue }
+        if (!Array.isArray(last.content)) break
+        if (!last.content.every((p) => p.type === "text")) break
+        msgs = msgs.slice(0, -1)
+      }
+    }
+
     return msgs
   }
 
