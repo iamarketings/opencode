@@ -16,7 +16,7 @@ import { Shell } from "@/shell/shell"
 import { BashArity } from "@/permission/arity"
 import { Truncate } from "./truncate"
 import { Plugin } from "@/plugin"
-import { Effect, Stream } from "effect"
+import { Effect, Fiber, Stream } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 
@@ -384,6 +384,7 @@ export const BashTool = Tool.define(
       let output = ""
       let expired = false
       let aborted = false
+      let last = 0
 
       yield* ctx.metadata({
         metadata: {
@@ -396,16 +397,20 @@ export const BashTool = Tool.define(
         Effect.gen(function* () {
           const handle = yield* spawner.spawn(cmd(input.shell, input.name, input.command, input.cwd, input.env))
 
-          yield* Effect.forkScoped(
-            Stream.runForEach(Stream.decodeText(handle.all), (chunk) => {
-              output += chunk
-              return ctx.metadata({
-                metadata: {
-                  output: preview(output),
-                  description: input.description,
-                },
-              })
-            }),
+          const streamFiber = yield* Effect.forkScoped(
+            Stream.runForEach(Stream.decodeText(handle.all), (chunk) =>
+              Effect.gen(function* () {
+                output += chunk
+                if (Date.now() - last <= 250) return
+                last = Date.now()
+                yield* ctx.metadata({
+                  metadata: {
+                    output: preview(output),
+                    description: input.description,
+                  },
+                })
+              }),
+            ),
           )
 
           const abort = Effect.callback<void>((resume) => {
@@ -430,6 +435,15 @@ export const BashTool = Tool.define(
           if (exit.kind === "timeout") {
             expired = true
             yield* handle.kill({ forceKillAfter: "3 seconds" }).pipe(Effect.orDie)
+          }
+          if (exit.kind === "exit") {
+            yield* Fiber.join(streamFiber).pipe(Effect.ignore)
+            yield* ctx.metadata({
+              metadata: {
+                output: preview(output),
+                description: input.description,
+              },
+            })
           }
 
           return exit.kind === "exit" ? exit.code : null

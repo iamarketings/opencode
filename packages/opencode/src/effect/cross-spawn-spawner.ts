@@ -268,19 +268,34 @@ export const make = Effect.gen(function* () {
       const proc = launch(command.command, command.args, opts)
       let end = false
       let exit: readonly [code: number | null, signal: NodeJS.Signals | null] | undefined
+      let spawned = false
       proc.on("error", (err) => {
-        resume(Effect.fail(toPlatformError("spawn", err, command)))
+        if (!spawned) {
+          spawned = true
+          resume(Effect.fail(toPlatformError("spawn", err, command)))
+        }
       })
       proc.on("exit", (...args) => {
+        if (!spawned) {
+          spawned = true
+          resume(Effect.succeed([proc, signal]))
+        }
         exit = args
       })
       proc.on("close", (...args) => {
+        if (!spawned) {
+          spawned = true
+          resume(Effect.succeed([proc, signal]))
+        }
         if (end) return
         end = true
         Deferred.doneUnsafe(signal, Exit.succeed(exit ?? args))
       })
       proc.on("spawn", () => {
-        resume(Effect.succeed([proc, signal]))
+        if (!spawned) {
+          spawned = true
+          resume(Effect.succeed([proc, signal]))
+        }
       })
       return Effect.sync(() => {
         proc.kill("SIGTERM")

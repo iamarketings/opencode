@@ -1077,7 +1077,7 @@ describe("tool.bash abort", () => {
         const result = await Effect.runPromise(
           bash.execute(
             {
-              command: `echo first && sleep 0.1 && echo second`,
+              command: `echo first && sleep 0.3 && echo second`,
               description: "Streaming test",
             },
             {
