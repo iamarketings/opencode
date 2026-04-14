@@ -58,6 +58,7 @@ export function Titlebar() {
   })
 
   const path = () => `${location.pathname}${location.search}${location.hash}`
+  const project = createMemo(() => !!params.dir)
   const creating = createMemo(() => {
     if (!params.dir) return false
     if (params.id) return false
@@ -256,10 +257,8 @@ export function Titlebar() {
               <div
                 class="flex items-center gap-0 transition-transform"
                 classList={{
-                  "translate-x-0": !layout.sidebar.opened(),
-                  "-translate-x-[36px]": layout.sidebar.opened(),
-                  "duration-180 ease-out": !layout.sidebar.opened(),
-                  "duration-180 ease-in": layout.sidebar.opened(),
+                  "translate-x-0": !project() || !layout.sidebar.opened(),
+                  "-translate-x-[36px]": project() && layout.sidebar.opened(),
                 }}
               >
                 <Tooltip placement="bottom" value={language.t("common.goBack")} openDelay={2000}>

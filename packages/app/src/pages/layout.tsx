@@ -2083,7 +2083,16 @@ export default function Layout(props: ParentProps) {
         <Show
           when={project()}
           fallback={
-            <Show when={empty()}>
+            <Show
+              when={empty()}
+              fallback={
+                <div class="flex-1 min-h-0 -mt-4 flex items-center justify-center px-6 pb-64 text-center">
+                  <div class="mt-8 flex max-w-60 flex-col items-center gap-3 text-center">
+                    <div class="text-14-medium text-text-base">{language.t("sidebar.project.noneSelected")}</div>
+                  </div>
+                </div>
+              }
+            >
               <div class="flex-1 min-h-0 -mt-4 flex items-center justify-center px-6 pb-64 text-center">
                 <div class="mt-8 flex max-w-60 flex-col items-center gap-6 text-center">
                   <div class="flex flex-col gap-3">
