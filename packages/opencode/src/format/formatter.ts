@@ -4,12 +4,14 @@ import { Filesystem } from "../util/filesystem"
 import { Process } from "../util/process"
 import { which } from "../util/which"
 import { Flag } from "@/flag/flag"
+import { DiffRange } from "./diff-range"
 
 export interface Info {
   name: string
   environment?: Record<string, string>
   extensions: string[]
   enabled(): Promise<string[] | false>
+  buildRangeCommand?(file: string, ranges: DiffRange[], cmd: string[]): string[][]
 }
 
 export const gofmt: Info = {
@@ -78,6 +80,14 @@ export const prettier: Info = {
       }
     }
     return false
+  },
+  buildRangeCommand(file: string, ranges: DiffRange[], cmd: string[]) {
+    const bin = cmd[0]!
+    if (!ranges.length) return [[bin, "--write", file]]
+    // Apply ranges backwards (highest offset first) so earlier ranges
+    // don't shift the byte offsets of later ones when formatting changes length.
+    const sorted = [...ranges].sort((a, b) => b.start - a.start)
+    return sorted.map((r) => [bin, "--write", `--range-start=${r.start}`, `--range-end=${r.end}`, file])
   },
 }
 
@@ -170,6 +180,14 @@ export const clang: Info = {
       if (match) return [match, "-i", "$FILE"]
     }
     return false
+  },
+  buildRangeCommand(file: string, ranges: DiffRange[], cmd: string[]) {
+    const bin = cmd[0]!
+    if (!ranges.length) return [[bin, "-i", file]]
+    if (!ranges.every((r) => r.byteStart != null && r.byteEnd != null)) return [[bin, "-i", file]]
+    // clang-format supports multiple --offset/--length pairs in a single invocation
+    const args = ranges.flatMap((r) => [`--offset=${r.byteStart}`, `--length=${r.byteEnd! - r.byteStart!}`])
+    return [[bin, "-i", ...args, file]]
   },
 }
 

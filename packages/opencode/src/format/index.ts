@@ -9,6 +9,7 @@ import { Config } from "../config/config"
 import { Instance } from "../project/instance"
 import { Log } from "../util/log"
 import * as Formatter from "./formatter"
+import { DiffRange } from "./diff-range"
 
 export namespace Format {
   const log = Log.create({ service: "format" })
@@ -27,7 +28,7 @@ export namespace Format {
   export interface Interface {
     readonly init: () => Effect.Effect<void>
     readonly status: () => Effect.Effect<Status[]>
-    readonly file: (filepath: string) => Effect.Effect<void>
+    readonly file: (filepath: string, ranges?: DiffRange[]) => Effect.Effect<void>
   }
 
   export class Service extends Context.Service<Service, Interface>()("@opencode/Format") {}
@@ -105,47 +106,54 @@ export namespace Format {
                 }
               }),
             )
-            return checks.filter((x) => x.cmd).map((x) => ({ item: x.item, cmd: x.cmd! }))
+            return checks
+              .filter((x): x is { item: Formatter.Info; cmd: string[] } => Array.isArray(x.cmd))
+              .map((x) => ({ item: x.item, cmd: x.cmd }))
           }
 
-          function formatFile(filepath: string) {
+          function formatFile(filepath: string, ranges?: DiffRange[]) {
             return Effect.gen(function* () {
               log.info("formatting", { file: filepath })
               const ext = path.extname(filepath)
 
               for (const { item, cmd } of yield* Effect.promise(() => getFormatter(ext))) {
-                if (cmd === false) continue
-                log.info("running", { command: cmd })
-                const replaced = cmd.map((x) => x.replace("$FILE", filepath))
+                const resolved = cmd.map((x) => x.replace("$FILE", filepath))
+                const cmds =
+                  item.buildRangeCommand && ranges?.length
+                    ? item.buildRangeCommand(filepath, ranges, resolved)
+                    : [resolved]
                 const dir = yield* InstanceState.directory
-                const code = yield* spawner
-                  .spawn(
-                    ChildProcess.make(replaced[0]!, replaced.slice(1), {
-                      cwd: dir,
-                      env: item.environment,
-                      extendEnv: true,
-                    }),
-                  )
-                  .pipe(
-                    Effect.flatMap((handle) => handle.exitCode),
-                    Effect.scoped,
-                    Effect.catch(() =>
-                      Effect.sync(() => {
-                        log.error("failed to format file", {
-                          error: "spawn failed",
-                          command: cmd,
-                          ...item.environment,
-                          file: filepath,
-                        })
-                        return ChildProcessSpawner.ExitCode(1)
+                for (const replaced of cmds) {
+                  log.info("running", { command: replaced })
+                  const code = yield* spawner
+                    .spawn(
+                      ChildProcess.make(replaced[0]!, replaced.slice(1), {
+                        cwd: dir,
+                        env: item.environment,
+                        extendEnv: true,
                       }),
-                    ),
-                  )
-                if (code !== 0) {
-                  log.error("failed", {
-                    command: cmd,
-                    ...item.environment,
-                  })
+                    )
+                    .pipe(
+                      Effect.flatMap((handle) => handle.exitCode),
+                      Effect.scoped,
+                      Effect.catch(() =>
+                        Effect.sync(() => {
+                          log.error("failed to format file", {
+                            error: "spawn failed",
+                            command: replaced,
+                            ...item.environment,
+                            file: filepath,
+                          })
+                          return ChildProcessSpawner.ExitCode(1)
+                        }),
+                      ),
+                    )
+                  if (code !== 0) {
+                    log.error("failed", {
+                      command: replaced,
+                      ...item.environment,
+                    })
+                  }
                 }
               }
             })
@@ -179,9 +187,9 @@ export namespace Format {
         return result
       })
 
-      const file = Effect.fn("Format.file")(function* (filepath: string) {
+      const file = Effect.fn("Format.file")(function* (filepath: string, ranges?: DiffRange[]) {
         const { formatFile } = yield* InstanceState.get(state)
-        yield* formatFile(filepath)
+        yield* formatFile(filepath, ranges)
       })
 
       return Service.of({ init, status, file })

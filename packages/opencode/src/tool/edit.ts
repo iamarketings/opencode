@@ -18,6 +18,7 @@ import { FileTime } from "../file/time"
 import { Filesystem } from "../util/filesystem"
 import { Instance } from "../project/instance"
 import { Snapshot } from "@/snapshot"
+import { calculateRanges, DiffRange } from "../format/diff-range"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import { AppFileSystem } from "../filesystem"
 
@@ -86,9 +87,10 @@ export const EditTool = Tool.define(
                     diff,
                   },
                 })
+                const ranges = calculateRanges("", params.newString)
                 yield* afs.writeWithDirs(filePath, params.newString)
-                yield* format.file(filePath)
-                yield* bus.publish(File.Event.Edited, { file: filePath })
+                yield* format.file(filePath, ranges)
+                yield* bus.publish(File.Event.Edited, { file: filePath, ranges: ranges.map(DiffRange.toJSON) })
                 yield* bus.publish(FileWatcher.Event.Updated, {
                   file: filePath,
                   event: existed ? "change" : "add",
@@ -127,9 +129,10 @@ export const EditTool = Tool.define(
                 },
               })
 
+              const ranges = calculateRanges(contentOld, contentNew)
               yield* afs.writeWithDirs(filePath, contentNew)
-              yield* format.file(filePath)
-              yield* bus.publish(File.Event.Edited, { file: filePath })
+              yield* format.file(filePath, ranges)
+              yield* bus.publish(File.Event.Edited, { file: filePath, ranges: ranges.map(DiffRange.toJSON) })
               yield* bus.publish(FileWatcher.Event.Updated, {
                 file: filePath,
                 event: "change",
