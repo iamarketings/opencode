@@ -12,6 +12,8 @@ import DESCRIPTION from "./read.txt"
 import { Instance } from "../project/instance"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import { Instruction } from "../session/instruction"
+import { Filesystem } from "../util/filesystem"
+import { relative } from "./relative"
 
 const DEFAULT_READ_LIMIT = 2000
 const MAX_LINE_LENGTH = 2000
@@ -92,7 +94,7 @@ export const ReadTool = Tool.define(
       if (process.platform === "win32") {
         filepath = AppFileSystem.normalizePath(filepath)
       }
-      const title = path.relative(Instance.worktree, filepath)
+      const rel = relative(filepath)
 
       const stat = yield* fs.stat(filepath).pipe(
         Effect.catchIf(
@@ -108,7 +110,7 @@ export const ReadTool = Tool.define(
 
       yield* ctx.ask({
         permission: "read",
-        patterns: [filepath],
+        patterns: [rel],
         always: ["*"],
         metadata: {},
       })
@@ -124,7 +126,7 @@ export const ReadTool = Tool.define(
         const truncated = start + sliced.length < items.length
 
         return {
-          title,
+          title: rel,
           output: [
             `<path>${filepath}</path>`,
             `<type>directory</type>`,
@@ -151,7 +153,7 @@ export const ReadTool = Tool.define(
       if (isImage || isPdf) {
         const msg = `${isImage ? "Image" : "PDF"} read successfully`
         return {
-          title,
+          title: rel,
           output: msg,
           metadata: {
             preview: msg,
@@ -203,7 +205,7 @@ export const ReadTool = Tool.define(
       }
 
       return {
-        title,
+        title: rel,
         output,
         metadata: {
           preview: file.raw.slice(0, 20).join("\n"),
