@@ -16,8 +16,8 @@ export namespace Env {
   export const layer = Layer.succeed(
     Service,
     Service.of({
-      get: Effect.fn("Env.get")((key: string) => Effect.succeed(process.env[key])),
-      all: Effect.fn("Env.all")(() => Effect.succeed(process.env as State)),
+      get: Effect.fn("Env.get")((key: string) => Effect.sync(() => process.env[key])),
+      all: Effect.fn("Env.all")(() => Effect.sync(() => ({ ...process.env }) as State)),
       set: Effect.fn("Env.set")((key: string, value: string) =>
         Effect.sync(() => {
           process.env[key] = value
@@ -32,27 +32,6 @@ export namespace Env {
   )
 
   export const defaultLayer = layer
-
-  export function test(initial: State = {}) {
-    const state = { ...initial }
-    return Layer.succeed(
-      Service,
-      Service.of({
-        get: Effect.fn("Env.get")((key: string) => Effect.succeed(state[key])),
-        all: Effect.fn("Env.all")(() => Effect.succeed(state)),
-        set: Effect.fn("Env.set")((key: string, value: string) =>
-          Effect.sync(() => {
-            state[key] = value
-          }),
-        ),
-        remove: Effect.fn("Env.remove")((key: string) =>
-          Effect.sync(() => {
-            delete state[key]
-          }),
-        ),
-      }),
-    )
-  }
 
   const rt = makeRuntime(Service, defaultLayer)
 
