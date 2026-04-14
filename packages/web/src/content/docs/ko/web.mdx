@@ -140,3 +140,13 @@ opencode attach http://localhost:4096
 ```
 
 Command line flags는 config 파일 설정에 대한 precedence를 가져옵니다.
+
+## 자동 열기 없이 시작
+
+브라우저를 자동으로 열지 않고 웹 서버를 시작하려면 `opencode serve`를 대신 사용하세요:
+
+```bash
+opencode serve --hostname 0.0.0.0 --port 4096
+```
+
+그런 다음 브라우저에서 `http://localhost:4096`(또는 네트워크 주소)로 수동으로 이동하세요. `0.0.0.0`에 바인딩할 때는 액세스를 보호하기 위해 `OPENCODE_SERVER_PASSWORD`를 설정하세요.

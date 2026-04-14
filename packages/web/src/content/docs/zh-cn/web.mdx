@@ -140,3 +140,13 @@ opencode attach http://localhost:4096
 ```
 
 命令行标志的优先级高于配置文件中的设置。
+
+## 不自动打开浏览器
+
+若要在不自动打开浏览器的情况下启动 Web 服务器，请改用 `opencode serve`：
+
+```bash
+opencode serve --hostname 0.0.0.0 --port 4096
+```
+
+然后在浏览器中手动导航至 `http://localhost:4096`（或您的网络地址）。绑定到 `0.0.0.0` 时，请设置 `OPENCODE_SERVER_PASSWORD` 以保护访问安全。
