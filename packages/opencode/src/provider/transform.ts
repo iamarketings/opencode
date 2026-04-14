@@ -38,6 +38,8 @@ export namespace ProviderTransform {
         return "vertex"
       case "@ai-sdk/google":
         return "google"
+      case "kiro-ai-provider":
+        return "kiro"
       case "@ai-sdk/gateway":
         return "gateway"
       case "@openrouter/ai-sdk-provider":
@@ -742,6 +744,9 @@ export namespace ProviderTransform {
           return Object.fromEntries(WIDELY_SUPPORTED_EFFORTS.map((effort) => [effort, { reasoningEffort: effort }]))
         }
         return {}
+
+      case "kiro-ai-provider":
+        return { on: { thinking: true } }
     }
     return {}
   }
