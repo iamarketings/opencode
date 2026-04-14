@@ -1550,6 +1550,42 @@ OpenCode Zen is a list of tested and verified models provided by the OpenCode te
 
 ---
 
+### Eden AI
+
+[Eden AI](https://app.edenai.run) is a European LLM aggregator that provides access to 500+ models from OpenAI, Anthropic, Google, Mistral, Meta, xAI, and more — through a single API key and unified billing. All infrastructure is hosted in Europe, making it a strong choice for teams with data residency or compliance requirements.
+
+1. Head over to [app.edenai.run](https://app.edenai.run) → **API Keys**, create a key, and copy it.
+
+2. Run the `/connect` command and search for **Eden AI**.
+
+3. Enter your Eden AI API key.
+
+4. Run the `/models` command to select from the available models. Models are referenced as `edenai/provider/model-id`, for example:
+   - `edenai/openai/gpt-4o`
+   - `edenai/anthropic/claude-sonnet-4-5`
+   - `edenai/google/gemini-2.5-flash`
+
+Eden AI supports **automatic model fallbacks**: if your primary model is unavailable, requests are transparently routed to the next model in your list.
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "edenai": {
+      "models": {
+        "openai/gpt-4o": {
+          "options": {
+            "fallbacks": "openai/gpt-4o-mini,anthropic/claude-haiku-4-5"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+---
+
 ### SAP AI Core
 
 SAP AI Core provides access to 40+ models from OpenAI, Anthropic, Google, Amazon, Meta, Mistral, and AI21 through a unified platform.
