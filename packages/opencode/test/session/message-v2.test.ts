@@ -863,6 +863,55 @@ describe("session.message-v2.toModelMessage", () => {
       },
     ])
   })
+
+  test("reasoning parts preserve metadata even when model differs", async () => {
+    const userID = "m-user"
+    const assistantID = "m-assistant"
+
+    const differentModel: Provider.Model = {
+      ...model,
+      id: ModelID.make("different-model"),
+      providerID: ProviderID.make("different-provider"),
+    }
+
+    const input: MessageV2.WithParts[] = [
+      {
+        info: userInfo(userID),
+        parts: [
+          {
+            ...basePart(userID, "p1"),
+            type: "text",
+            text: "hello",
+          },
+        ] as MessageV2.Part[],
+      },
+      {
+        info: assistantInfo(assistantID, userID),
+        parts: [
+          {
+            ...basePart(assistantID, "p2"),
+            type: "reasoning",
+            text: "thinking about it",
+            time: { start: 0 },
+            metadata: { anthropic: { signature: "sig_test123" } },
+          },
+          {
+            ...basePart(assistantID, "p3"),
+            type: "text",
+            text: "here is my answer",
+          },
+        ] as MessageV2.Part[],
+      },
+    ]
+
+    const result = await MessageV2.toModelMessages(input, differentModel)
+
+    const assistantMsg = result.find((m) => m.role === "assistant")
+    expect(assistantMsg).toBeDefined()
+    const reasoning = (assistantMsg!.content as any[]).find((p: any) => p.type === "reasoning")
+    expect(reasoning).toBeDefined()
+    expect(reasoning.providerOptions).toEqual({ anthropic: { signature: "sig_test123" } })
+  })
 })
 
 describe("session.message-v2.fromError", () => {
