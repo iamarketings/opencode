@@ -52,7 +52,10 @@ export namespace ProviderTransform {
     options: Record<string, unknown>,
   ): ModelMessage[] {
     // Anthropic rejects messages with empty content - filter out empty string messages
-    // and remove empty text/reasoning parts from array content
+    // and remove empty text/reasoning parts from array content.
+    // Assistant messages with reasoning blocks are excluded from filtering because
+    // thinking block signatures encode positional context — removing an empty text
+    // part between reasoning blocks invalidates the signatures.
     if (model.api.npm === "@ai-sdk/anthropic" || model.api.npm === "@ai-sdk/amazon-bedrock") {
       msgs = msgs
         .map((msg) => {
@@ -61,6 +64,7 @@ export namespace ProviderTransform {
             return msg
           }
           if (!Array.isArray(msg.content)) return msg
+          if (msg.role === "assistant" && msg.content.some((part) => part.type === "reasoning")) return msg
           const filtered = msg.content.filter((part) => {
             if (part.type === "text" || part.type === "reasoning") {
               return part.text !== ""
