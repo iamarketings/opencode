@@ -7,6 +7,7 @@ import fs from "fs/promises"
 import { Filesystem } from "../../../../util/filesystem"
 import { Process } from "../../../../util/process"
 import { which } from "../../../../util/which"
+import { Config } from "../../../../config/config.js"
 
 /**
  * Writes text to clipboard via OSC 52 escape sequence.
@@ -116,16 +117,31 @@ export namespace Clipboard {
       if (process.env["WAYLAND_DISPLAY"] && which("wl-copy")) {
         console.log("clipboard: using wl-copy")
         return async (text: string) => {
+          const config = await Config.get().catch(() => ({}))
+          const enablePrimary = (config as Config.Info).clipboard?.linux?.enablePrimaryCopy ?? false
           const proc = Process.spawn(["wl-copy"], { stdin: "pipe", stdout: "ignore", stderr: "ignore" })
           if (!proc.stdin) return
           proc.stdin.write(text)
           proc.stdin.end()
           await proc.exited.catch(() => {})
+          if (enablePrimary) {
+            const procPrimary = Process.spawn(["wl-copy", "--primary"], {
+              stdin: "pipe",
+              stdout: "ignore",
+              stderr: "ignore",
+            })
+            if (!procPrimary.stdin) return
+            procPrimary.stdin.write(text)
+            procPrimary.stdin.end()
+            await procPrimary.exited.catch(() => {})
+          }
         }
       }
       if (which("xclip")) {
         console.log("clipboard: using xclip")
         return async (text: string) => {
+          const config = await Config.get().catch(() => ({}))
+          const enablePrimary = (config as Config.Info).clipboard?.linux?.enablePrimaryCopy ?? false
           const proc = Process.spawn(["xclip", "-selection", "clipboard"], {
             stdin: "pipe",
             stdout: "ignore",
@@ -135,11 +151,24 @@ export namespace Clipboard {
           proc.stdin.write(text)
           proc.stdin.end()
           await proc.exited.catch(() => {})
+          if (enablePrimary) {
+            const procPrimary = Process.spawn(["xclip", "-selection", "primary"], {
+              stdin: "pipe",
+              stdout: "ignore",
+              stderr: "ignore",
+            })
+            if (!procPrimary.stdin) return
+            procPrimary.stdin.write(text)
+            procPrimary.stdin.end()
+            await procPrimary.exited.catch(() => {})
+          }
         }
       }
       if (which("xsel")) {
         console.log("clipboard: using xsel")
         return async (text: string) => {
+          const config = await Config.get().catch(() => ({}))
+          const enablePrimary = (config as Config.Info).clipboard?.linux?.enablePrimaryCopy ?? false
           const proc = Process.spawn(["xsel", "--clipboard", "--input"], {
             stdin: "pipe",
             stdout: "ignore",
@@ -149,6 +178,17 @@ export namespace Clipboard {
           proc.stdin.write(text)
           proc.stdin.end()
           await proc.exited.catch(() => {})
+          if (enablePrimary) {
+            const procPrimary = Process.spawn(["xsel", "--primary", "--input"], {
+              stdin: "pipe",
+              stdout: "ignore",
+              stderr: "ignore",
+            })
+            if (!procPrimary.stdin) return
+            procPrimary.stdin.write(text)
+            procPrimary.stdin.end()
+            await procPrimary.exited.catch(() => {})
+          }
         }
       }
     }
